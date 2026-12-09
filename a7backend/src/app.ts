@@ -48,6 +48,9 @@ app.get("/health", (req, res) => {
 
 
 // Routing
+import userRoutes from "./routes/user.route"
+
+app.use("/api/v1/users",userRoutes);
 
 import errorHandler from "./utils/errorHandler";
 app.use(errorHandler);
