@@ -49,6 +49,18 @@ export const verifyOTPValidator = z.object({
     otp: z.string().trim().regex(/^\d{6}$/, "Invalid verification code"),
 });
 
+export const updateUserDetailsValidator = z.object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").max(30, "Name must not exceed 30 characters").optional(),
+    phoneNumber: phoneNumberValidator.optional(),
+}).strict().refine(
+    (data) => Object.keys(data).length > 0,
+    {
+        message: "At least one field is required.",
+    }
+);
+
+export type UpdateUserDetailsInput = z.infer<typeof updateUserDetailsValidator>;
+
 export type LoginAccountInput = z.infer<typeof loginAccountValidator>;
 export type VerifyOTPInput = z.infer<typeof verifyOTPValidator>;
 

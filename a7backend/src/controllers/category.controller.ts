@@ -1,4 +1,4 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import Category from "../models/category.model";
 import Product from "../models/product.model";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
@@ -226,7 +226,7 @@ export const deleteCategory = async (
 };
 
 export const getCategory = async (
-    req: AuthenticatedRequest,
+    req: Request,
     res: Response
 ) => {
     try {
@@ -257,7 +257,7 @@ export const getCategory = async (
 };
 
 export const getAllCategories = async (
-    req: AuthenticatedRequest,
+    req: Request,
     res: Response
 ) => {
     try {

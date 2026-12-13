@@ -1,4 +1,4 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import Product from "../models/product.model";
 import Category from "../models/category.model";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
@@ -280,7 +280,7 @@ export const deleteProduct = async (
 
         const productId = String(req.params.productId);
 
-        const product = await Product.findByIdAndDelete(productId);
+        const product = await Product.findById(productId);
 
         if (!product) {
             return res.status(404).json({
@@ -288,6 +288,9 @@ export const deleteProduct = async (
                 message: "Product not found",
             });
         }
+
+        product.isActive == false;
+        await product.save();
 
         return res.status(200).json({
             success: true,
@@ -302,7 +305,7 @@ export const deleteProduct = async (
 };
 
 export const getProduct = async (
-    req: AuthenticatedRequest,
+    req: Request,
     res: Response
 ) => {
     try {
@@ -338,7 +341,7 @@ export const getProduct = async (
 };
 
 export const getAllProducts = async (
-    req: AuthenticatedRequest,
+    req: Request,
     res: Response
 ) => {
     try {

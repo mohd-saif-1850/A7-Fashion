@@ -5,11 +5,12 @@ import apiError from "../utils/apiError";
 import apiResponse from "../utils/apiResponse";
 import sendEmail from "../services/sendEmail";
 import { verifyPhoneLayout } from "../emails/verifyEmailLayout";
-import { loginAccountValidator, shippingAddressValidator, verifyOTPValidator } from "../validation/user.validation";
+import { loginAccountValidator, shippingAddressValidator, updateUserDetailsValidator, verifyOTPValidator } from "../validation/user.validation";
 import User from "../models/user.model";
 import generateAccessAndRefreshTokens from "../utils/jwt";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
 import Address from "../models/address.model";
+import generateReferralCode from "../utils/generateReferralCode"
 
 const loginAccount = async (
     req: Request,
@@ -33,12 +34,6 @@ const loginAccount = async (
 
         const existingUser = await User.findOne({ email });
 
-        if (existingUser) {
-            return next(
-                new apiError(409, "An account with this email already exists.")
-            );
-        }
-
         const otpKey = `otp:${email}`;
         const otp = crypto.randomInt(100000, 1000000).toString();
 
@@ -50,7 +45,10 @@ const loginAccount = async (
         const emailResult = await sendEmail({
             email,
             subject: "Verify your A7 Fashion account",
-            layout: verifyPhoneLayout(phoneNumber, otp),
+            layout: verifyPhoneLayout(
+                existingUser?.phoneNumber || phoneNumber,
+                otp
+            ),
         });
 
         if (!emailResult.success) {
@@ -62,12 +60,21 @@ const loginAccount = async (
             );
         }
 
-        await redis.set(otpKey, otpHash, "EX", 600);
+        await redis.set(
+            otpKey,
+            JSON.stringify({
+                otpHash,
+                phoneNumber: existingUser ? existingUser.phoneNumber : phoneNumber,
+            }),
+            "EX",
+            600
+        );
 
         return res.status(200).json(
             new apiResponse(200, "Verification code sent successfully.", {
                 email,
                 expiresIn: 600,
+                isExistingUser: !!existingUser,
             })
         );
     } catch (error) {
@@ -93,23 +100,25 @@ const verifyOTP = async (
             );
         }
 
-        const { email, phoneNumber, otp } = validation.data;
+        const { email, otp } = validation.data;
 
         const otpKey = `otp:${email}`;
-        const storedOtpHash = await redis.get(otpKey);
+        const storedOtpData = await redis.get(otpKey);
 
-        if (!storedOtpHash) {
+        if (!storedOtpData) {
             return next(
                 new apiError(400, "Verification code expired or not found.")
             );
         }
+
+        const { otpHash, phoneNumber } = JSON.parse(storedOtpData);
 
         const submittedOtpHash = crypto
             .createHash("sha256")
             .update(otp)
             .digest("hex");
 
-        const storedBuffer = Buffer.from(storedOtpHash);
+        const storedBuffer = Buffer.from(otpHash);
         const submittedBuffer = Buffer.from(submittedOtpHash);
 
         if (
@@ -121,23 +130,22 @@ const verifyOTP = async (
             );
         }
 
-        const existingUser = await User.findOne({ email });
+        let user = await User.findOne({ email });
+        let isNewUser = false;
 
-        if (existingUser) {
-            await redis.del(otpKey);
+        if (!user) {
+            const newReferralCode = await generateReferralCode()
+            user = await User.create({
+                email,
+                phoneNumber,
+                role: "user",
+                isEmailVerified: true,
+                isPhoneVerified: false,
+                referralCode: newReferralCode.toString()
+            });
 
-            return next(
-                new apiError(409, "An account with this email already exists.")
-            );
+            isNewUser = true;
         }
-
-        const user = await User.create({
-            email,
-            phoneNumber,
-            role: "user",
-            isEmailVerified: true,
-            isPhoneVerified: false,
-        });
 
         const { accessToken, refreshToken } =
             await generateAccessAndRefreshTokens(user._id);
@@ -164,16 +172,76 @@ const verifyOTP = async (
                 maxAge: 14 * 24 * 60 * 60 * 1000,
             })
             .json(
-                new apiResponse(200, "Account created successfully.", {
+                new apiResponse(200, isNewUser ? "Account created successfully." : "Login successful.", {
                     user: {
                         _id: user._id,
                         name: user.name,
                         email: user.email,
                         phoneNumber: user.phoneNumber,
                         role: user.role,
+                        isNew: isNewUser,
                     },
                 })
             );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+const verifyReferralCode = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = req.user._id;
+        const { referralCode } = req.body;
+
+        if (!referralCode) {
+            throw new apiError(400, "Referral code is required!");
+        }
+
+        const user = await User.findById(userId);
+
+        if (!user) {
+            throw new apiError(404, "User not found!");
+        }
+
+        if (!user.isFirstLogin) {
+            throw new apiError(400, "User already finished referral process!");
+        }
+
+        const referralCodeUser = await User.findOne({
+            referralCode: referralCode.toUpperCase().trim(),
+        });
+
+        if (!referralCodeUser) {
+            throw new apiError(404, "Invalid referral code!");
+        }
+
+        if (referralCodeUser._id.toString() === user._id.toString()) {
+            throw new apiError(400, "You cannot use your own referral code!");
+        }
+
+        if (user.referredBy) {
+            throw new apiError(400, "Referral code already applied!");
+        }
+
+        user.referredBy = referralCodeUser._id;
+        user.isFirstLogin = false;
+
+        await user.save();
+
+        return res.status(200).json(
+            new apiResponse(200, "Referral code applied successfully!", {
+                user: {
+                    _id: user._id,
+                    referralCode: user.referralCode,
+                    referredBy: user.referredBy,
+                    isFirstLogin: user.isFirstLogin,
+                },
+            })
+        );
     } catch (error) {
         return next(error);
     }
@@ -260,4 +328,156 @@ const addAddress = async (
     }
 };
 
-export { loginAccount, verifyOTP, addAddress };
+const updateAddress = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const validation = shippingAddressValidator.safeParse(req.body);
+
+        if (!validation.success) {
+            return next(
+                new apiError(
+                    400,
+                    "Invalid address details.",
+                    validation.error.issues
+                )
+            );
+        }
+
+        const userId = req.user?._id;
+
+        if (!userId) {
+            return next(new apiError(401, "Unauthorized."));
+        }
+
+        const {
+            fullName,
+            phoneNumber,
+            address,
+            city,
+            state,
+            postalCode,
+            country,
+        } = validation.data;
+
+        const { addressLine2, landmark } = req.body;
+
+        const user = await User.findById(userId);
+
+        if (!user) {
+            return next(new apiError(404, "User not found."));
+        }
+
+        const existingAddress = await Address.findOne({ userId });
+
+        if (!existingAddress) {
+            return next(new apiError(404, "Address not found."));
+        }
+
+        user.name = fullName;
+        await user.save();
+
+        const updatedAddress = await Address.findOneAndUpdate(
+            { userId },
+            {
+                $set: {
+                    fullName,
+                    phoneNumber,
+                    address,
+                    addressLine2: addressLine2 || "",
+                    landmark: landmark || "",
+                    city,
+                    state,
+                    postalCode,
+                    country,
+                },
+            },
+            {
+                new: true,
+                runValidators: true,
+            }
+        );
+
+        return res.status(200).json(
+            new apiResponse(200, "Address updated successfully.", {
+                address: updatedAddress,
+            })
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+const updateUserDetails = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const validation = updateUserDetailsValidator.safeParse(req.body);
+
+        if (!validation.success) {
+            return next(
+                new apiError(
+                    400,
+                    "Invalid user details.",
+                    validation.error.issues
+                )
+            );
+        }
+
+        const userId = req.user?._id;
+
+        if (!userId) {
+            return next(new apiError(401, "Unauthorized."));
+        }
+
+        const user = await User.findById(userId);
+
+        if (!user) {
+            return next(new apiError(404, "User not found."));
+        }
+
+        const { name, phoneNumber } = validation.data;
+
+        if (name !== undefined) {
+            user.name = name;
+        }
+
+        if (phoneNumber !== undefined && phoneNumber !== user.phoneNumber) {
+            user.phoneNumber = phoneNumber;
+            user.isPhoneVerified = false;
+        }
+
+        await user.save();
+
+        return res.status(200).json(
+            new apiResponse(200, "User details updated successfully.", {
+                user: {
+                    _id: user._id,
+                    name: user.name,
+                    email: user.email,
+                    phoneNumber: user.phoneNumber,
+                    role: user.role,
+                    isEmailVerified: user.isEmailVerified,
+                    isPhoneVerified: user.isPhoneVerified,
+                    referralCode: user.referralCode,
+                    walletBalance: user.walletBalance,
+                },
+            })
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export { 
+    loginAccount, 
+    verifyOTP, 
+    addAddress,
+    updateAddress,
+    verifyReferralCode,
+    updateUserDetails
+};

@@ -1,6 +1,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import cors from "cors"
+import { globalLimiter } from "./utils/rateLimiter";
 
 
 // Cron
@@ -49,8 +50,18 @@ app.get("/health", (req, res) => {
 
 // Routing
 import userRoutes from "./routes/user.route"
+import adminRoutes from "./routes/admin.route"
+import cartRoutes from "./routes/cart.route"
+import categoryRoutes from "./routes/category.route"
+import productRoutes from "./routes/product.route"
+
+app.use("/api/v1", globalLimiter);
 
 app.use("/api/v1/users",userRoutes);
+app.use("/api/v1/admin",adminRoutes);
+app.use("/api/v1/cart",cartRoutes);
+app.use("/api/v1/categories",categoryRoutes);
+app.use("/api/v1/products",productRoutes);
 
 import errorHandler from "./utils/errorHandler";
 app.use(errorHandler);
