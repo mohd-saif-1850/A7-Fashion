@@ -503,6 +503,38 @@ const updateUserDetails = async (
     }
 };
 
+const logoutAccount = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = req.user?._id;
+
+        if (userId) {
+            await User.findByIdAndUpdate(userId, {
+                $set: { refreshToken: null },
+            });
+        }
+
+        const cookieOptions = {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "strict" as const,
+            path: "/",
+        };
+
+        res.clearCookie("accessToken", cookieOptions);
+        res.clearCookie("refreshToken", cookieOptions);
+
+        return res.status(200).json(
+            new apiResponse(200, "Logged out successfully.", {})
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
 export { 
     loginAccount, 
     verifyOTP, 
@@ -510,5 +542,6 @@ export {
     updateAddress,
     verifyReferralCode,
     updateUserDetails,
-    getCurrentUser
+    getCurrentUser,
+    logoutAccount
 };

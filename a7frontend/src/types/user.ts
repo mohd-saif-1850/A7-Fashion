@@ -6,6 +6,8 @@ export interface IUser {
     role: "user" | "admin" | "team";
     isEmailVerified?: boolean;
     isPhoneVerified?: boolean;
+    referralCode?: string;
+    walletBalance?: number;
 }
 
 export interface UserContextType {
