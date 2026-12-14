@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import Product from "../models/product.model";
 import Category from "../models/category.model";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
+import uploadToCloudinary from "../utils/uploadToCloudinary";
 
 const isAdmin = (req: AuthenticatedRequest): boolean => {
     return req.user?.role === "admin";
@@ -46,7 +47,6 @@ export const createProduct = async (
             color,
             price,
             originalPrice,
-            images,
             sizes,
             material,
             description,
@@ -55,6 +55,8 @@ export const createProduct = async (
             fit,
         } = req.body;
 
+        const files = req.files as Express.Multer.File[];
+
         if (
             !name ||
             !category ||
@@ -62,15 +64,33 @@ export const createProduct = async (
             !color ||
             price === undefined ||
             originalPrice === undefined ||
-            !Array.isArray(images) ||
-            images.length === 0 ||
-            !Array.isArray(sizes) ||
-            sizes.length === 0 ||
+            !files?.length ||
+            !sizes ||
             !description
         ) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide all required product fields",
+            });
+        }
+
+        let parsedSizes;
+
+        try {
+            parsedSizes = typeof sizes === "string"
+                ? JSON.parse(sizes)
+                : sizes;
+        } catch {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid sizes format",
+            });
+        }
+
+        if (!Array.isArray(parsedSizes) || parsedSizes.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide valid product sizes",
             });
         }
 
@@ -83,10 +103,8 @@ export const createProduct = async (
             });
         }
 
-        const allowedSizes = categoryExists.sizes;
-
-        const invalidSizes = sizes.some(
-            (item: { size: string }) => !allowedSizes.includes(item.size)
+        const invalidSizes = parsedSizes.some(
+            (item: { size: string }) => !categoryExists.sizes.includes(item.size)
         );
 
         if (invalidSizes) {
@@ -107,6 +125,16 @@ export const createProduct = async (
             });
         }
 
+        const uploadedMedia = await uploadToCloudinary(
+            files,
+            "a7-fashion/products"
+        );
+
+        const media = uploadedMedia.map((file) => ({
+            ...file,
+            resourceType: file.resourceType as "image" | "video",
+        }));
+
         const product = await Product.create({
             name,
             slug,
@@ -116,8 +144,8 @@ export const createProduct = async (
             color,
             price,
             originalPrice,
-            images,
-            sizes,
+            media,
+            sizes: parsedSizes,
             material,
             description,
             design,
@@ -179,7 +207,6 @@ export const updateProduct = async (
             "color",
             "price",
             "originalPrice",
-            "images",
             "sizes",
             "material",
             "description",
@@ -193,6 +220,26 @@ export const updateProduct = async (
         for (const field of allowedFields) {
             if (req.body[field] !== undefined) {
                 updates[field] = req.body[field];
+            }
+        }
+
+        if (updates.sizes !== undefined) {
+            try {
+                updates.sizes = typeof updates.sizes === "string"
+                    ? JSON.parse(updates.sizes)
+                    : updates.sizes;
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid sizes format",
+                });
+            }
+
+            if (!Array.isArray(updates.sizes) || updates.sizes.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please provide valid product sizes",
+                });
             }
         }
 
@@ -235,6 +282,25 @@ export const updateProduct = async (
                 success: false,
                 message: "One or more sizes are not allowed for this category",
             });
+        }
+
+        const files = req.files as Express.Multer.File[];
+
+        if (files?.length) {
+            const uploadedMedia = await uploadToCloudinary(
+                files,
+                "a7-fashion/products"
+            );
+
+            const newMedia = uploadedMedia.map((file) => ({
+                ...file,
+                resourceType: file.resourceType as "image" | "video",
+            }));
+
+            updates.media = [
+                ...product.media,
+                ...newMedia,
+            ];
         }
 
         const updatedProduct = await Product.findByIdAndUpdate(

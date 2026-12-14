@@ -5,6 +5,13 @@ interface IProductSize {
     stock: number;
 }
 
+interface IProductMedia {
+    url: string;
+    publicId: string;
+    resourceType: "image" | "video";
+    format: string;
+}
+
 export interface IProduct {
     name: string;
     slug: string;
@@ -14,7 +21,7 @@ export interface IProduct {
     color: string;
     price: number;
     originalPrice: number;
-    images: string[];
+    media: IProductMedia[];
     sizes: IProductSize[];
     material?: string;
     description: string;
@@ -78,10 +85,27 @@ const productSchema = new Schema<IProduct>(
             min: 0,
         },
 
-        images: {
-            type: [String],
-            required: true,
-        },
+        media: [
+            {
+                url: {
+                    type: String,
+                    required: true,
+                },
+                publicId: {
+                    type: String,
+                    required: true,
+                },
+                resourceType: {
+                    type: String,
+                    enum: ["image", "video"],
+                    required: true,
+                },
+                format: {
+                    type: String,
+                    required: true,
+                },
+            },
+        ],
 
         sizes: [
             {
