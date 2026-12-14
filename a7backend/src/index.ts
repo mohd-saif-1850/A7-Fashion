@@ -1,4 +1,4 @@
-import "./config/env.js"
+import "./config/env"
 
 import app from "./app";
 import dbConnect from "./config/database";
