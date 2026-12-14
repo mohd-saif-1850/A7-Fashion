@@ -148,7 +148,7 @@ const getCart = async (
                     productId: product._id,
                     name: product.name,
                     slug: product.slug,
-                    images: product.images,
+                    images: product.media,
                     price: product.price,
                     originalPrice: product.originalPrice,
                     size,
