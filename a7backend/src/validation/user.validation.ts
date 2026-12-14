@@ -45,7 +45,6 @@ export const loginAccountValidator = z.object({
 
 export const verifyOTPValidator = z.object({
     email: emailValidator,
-    phoneNumber: phoneNumberValidator,
     otp: z.string().trim().regex(/^\d{6}$/, "Invalid verification code"),
 });
 

@@ -165,7 +165,7 @@ const verifyOTP = async (
             .status(200)
             .cookie("accessToken", accessToken, {
                 ...cookieOptions,
-                maxAge: 15 * 60 * 1000,
+                maxAge: 14 * 24 * 60 * 60 * 1000,
             })
             .cookie("refreshToken", refreshToken, {
                 ...cookieOptions,
@@ -240,6 +240,36 @@ const verifyReferralCode = async (
                     referredBy: user.referredBy,
                     isFirstLogin: user.isFirstLogin,
                 },
+            })
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+const getCurrentUser = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = req.user?._id;
+
+        if (!userId) {
+            return next(new apiError(401, "Unauthorized."));
+        }
+
+        const user = await User.findById(userId).select(
+            "name email phoneNumber role isEmailVerified isPhoneVerified referralCode referredBy walletBalance isFirstLogin createdAt updatedAt"
+        );
+
+        if (!user) {
+            return next(new apiError(404, "User not found."));
+        }
+
+        return res.status(200).json(
+            new apiResponse(200, "User fetched successfully.", {
+                user,
             })
         );
     } catch (error) {
@@ -479,5 +509,6 @@ export {
     addAddress,
     updateAddress,
     verifyReferralCode,
-    updateUserDetails
+    updateUserDetails,
+    getCurrentUser
 };

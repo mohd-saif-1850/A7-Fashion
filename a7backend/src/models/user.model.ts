@@ -23,7 +23,7 @@ const userSchema = new Schema<IUser>(
             trim: true,
             minlength: 2,
             maxlength: 30,
-            default: ""
+            default: "Unknown"
         },
         email: {
             type: String,
