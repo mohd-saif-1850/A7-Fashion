@@ -32,7 +32,7 @@ function App() {
             <Routes>
                 <Route element={<MainLayout />}>
                     <Route path="/" element={<Home />} />
-                    <Route path="/account" element={<Profile />} />
+                    <Route path="/profile" element={<Profile />} />
                 </Route>
 
                 <Route element={<AuthLayout />}>
