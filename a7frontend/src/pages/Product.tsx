@@ -121,8 +121,6 @@ const Product = () => {
     const [buying, setBuying] = useState(false);
     const [feedback, setFeedback] = useState("");
     const [loginOpen, setLoginOpen] = useState(false);
-    const [pendingAction, setPendingAction] =
-        useState<IPendingCartAction | null>(null);
     const [activeTab, setActiveTab] = useState("description");
     const [wishlist, setWishlist] = useState(false);
 
@@ -278,7 +276,6 @@ const Product = () => {
             }
 
             sessionStorage.removeItem("a7_pending_cart");
-            setPendingAction(null);
 
             window.dispatchEvent(new Event("cart-updated"));
 
@@ -305,7 +302,6 @@ const Product = () => {
                     JSON.stringify(pending)
                 );
 
-                setPendingAction(pending);
                 setLoginOpen(true);
                 return;
             }
@@ -346,7 +342,6 @@ const Product = () => {
             );
         } catch {
             sessionStorage.removeItem("a7_pending_cart");
-            setPendingAction(null);
             setFeedback("Unable to restore your cart action.");
         }
     };
