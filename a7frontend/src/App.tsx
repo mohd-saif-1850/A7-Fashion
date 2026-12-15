@@ -6,6 +6,13 @@ import Home from "./pages/Home";
 import NotFound from "./components/NotFound";
 import Login from "./pages/Login";
 import Profile from "./pages/Profile";
+import Category from "./pages/Category";
+import Shop from "./pages/Shop";
+import Product from "./pages/Product";
+import Admin from "./pages/admin/Admin";
+import Cart from "./pages/Cart";
+import Categories from "./pages/admin/Categories";
+import Products from "./pages/admin/Products";
 
 const MainLayout = () => {
     return (
@@ -33,6 +40,14 @@ function App() {
                 <Route element={<MainLayout />}>
                     <Route path="/" element={<Home />} />
                     <Route path="/profile" element={<Profile />} />
+                    <Route path="/category/:slug" element={<Category />} />
+                    <Route path="/shop" element={<Shop />} />
+                    <Route path="/product/:productId" element={<Product />} />
+                    <Route path="/cart" element={<Cart />} />
+
+                    <Route path="/admin" element={<Admin />} />
+                    <Route path="/admin/categories" element={<Categories />} />
+                    <Route path="/admin/products" element={<Products />} />
                 </Route>
 
                 <Route element={<AuthLayout />}>

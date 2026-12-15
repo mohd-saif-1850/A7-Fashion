@@ -355,7 +355,7 @@ export const deleteProduct = async (
             });
         }
 
-        product.isActive == false;
+        product.isActive = false;
         await product.save();
 
         return res.status(200).json({

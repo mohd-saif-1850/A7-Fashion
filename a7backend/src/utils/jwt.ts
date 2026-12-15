@@ -34,7 +34,7 @@ const generateAccessAndRefreshTokens = async (
         },
         accessTokenSecret,
         {
-            expiresIn: "15m",
+            expiresIn: "14d",
         }
     );
 
