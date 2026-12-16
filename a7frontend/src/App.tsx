@@ -14,6 +14,10 @@ import Cart from "./pages/Cart";
 import Categories from "./pages/admin/Categories";
 import Products from "./pages/admin/Products";
 import Wallet from "./pages/Wallet";
+import Promotions from "./pages/admin/Promotions";
+import Checkout from "./pages/Checkout";
+import MyOrders from "./pages/MyOrders";
+import AdminOrders from "./pages/admin/AllOrders";
 
 const MainLayout = () => {
     return (
@@ -46,10 +50,14 @@ function App() {
                     <Route path="/product/:productId" element={<Product />} />
                     <Route path="/cart" element={<Cart />} />
                     <Route path="/wallet" element={<Wallet />} />
+                    <Route path="/checkout" element={<Checkout />} />
+                    <Route path="/orders" element={<MyOrders />} />
 
                     <Route path="/admin" element={<Admin />} />
                     <Route path="/admin/categories" element={<Categories />} />
                     <Route path="/admin/products" element={<Products />} />
+                    <Route path="/admin/promotions" element={<Promotions />} />
+                    <Route path="/admin/orders" element={<AdminOrders />} />
                 </Route>
 
                 <Route element={<AuthLayout />}>

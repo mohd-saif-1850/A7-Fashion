@@ -54,6 +54,8 @@ import adminRoutes from "./routes/admin.route"
 import cartRoutes from "./routes/cart.route"
 import categoryRoutes from "./routes/category.route"
 import productRoutes from "./routes/product.route"
+import customerOfferRoutes from "./routes/customer-offer.route"
+import orderRoutes from "./routes/order.routes"
 
 app.use("/api/v1", globalLimiter);
 
@@ -62,6 +64,8 @@ app.use("/api/v1/admin",adminRoutes);
 app.use("/api/v1/cart",cartRoutes);
 app.use("/api/v1/categories",categoryRoutes);
 app.use("/api/v1/products",productRoutes);
+app.use("/api/v1/offers", customerOfferRoutes);
+app.use("/api/v1/orders", orderRoutes);
 
 import errorHandler from "./utils/errorHandler";
 app.use(errorHandler);

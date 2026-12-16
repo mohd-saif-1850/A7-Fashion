@@ -1,6 +1,6 @@
 import mongoose, { Schema, Types, Model } from "mongoose";
 
-interface IOrderItem {
+export interface IOrderItem {
     productId: Types.ObjectId;
     name: string;
     slug: string;
@@ -11,7 +11,7 @@ interface IOrderItem {
     quantity: number;
 }
 
-interface IShippingAddress {
+export interface IShippingAddress {
     fullName: string;
     phoneNumber: string;
     address: string;
@@ -23,7 +23,7 @@ interface IShippingAddress {
     country: string;
 }
 
-interface IOrderReward {
+export interface IOrderReward {
     userId: Types.ObjectId;
     type:
         | "first_order"
@@ -54,9 +54,145 @@ export interface IOrder extends mongoose.Document {
         | "RETURNED";
     rewards: IOrderReward[];
     rewardsProcessed: boolean;
+    couponCode: string | null;
+    walletMoneyUsed: number;
     createdAt: Date;
     updatedAt: Date;
 }
+
+const orderItemSchema = new Schema<IOrderItem>(
+    {
+        productId: {
+            type: Schema.Types.ObjectId,
+            ref: "Product",
+            required: true,
+        },
+        name: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        slug: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        image: {
+            type: String,
+            required: true,
+        },
+        price: {
+            type: Number,
+            required: true,
+            min: 0,
+        },
+        originalPrice: {
+            type: Number,
+            required: true,
+            min: 0,
+        },
+        size: {
+            type: String,
+            required: true,
+            trim: true,
+            uppercase: true,
+        },
+        quantity: {
+            type: Number,
+            required: true,
+            min: 1,
+            validate: {
+                validator: Number.isInteger,
+                message: "Quantity must be an integer",
+            },
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
+const shippingAddressSchema = new Schema<IShippingAddress>(
+    {
+        fullName: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        phoneNumber: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        address: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        addressLine2: {
+            type: String,
+            trim: true,
+            default: "",
+        },
+        landmark: {
+            type: String,
+            trim: true,
+            default: "",
+        },
+        city: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        state: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        postalCode: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        country: {
+            type: String,
+            required: true,
+            trim: true,
+            default: "India",
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
+const orderRewardSchema = new Schema<IOrderReward>(
+    {
+        userId: {
+            type: Schema.Types.ObjectId,
+            ref: "User",
+            required: true,
+        },
+        type: {
+            type: String,
+            enum: [
+                "first_order",
+                "purchase_reward",
+                "referral_reward",
+                "shopping_reward",
+            ],
+            required: true,
+        },
+        amount: {
+            type: Number,
+            required: true,
+            min: 0,
+        },
+    },
+    {
+        _id: false,
+    }
+);
 
 const orderSchema = new Schema<IOrder>(
     {
@@ -67,78 +203,18 @@ const orderSchema = new Schema<IOrder>(
             index: true,
         },
 
-        items: [
-            {
-                productId: {
-                    type: Schema.Types.ObjectId,
-                    ref: "Product",
-                    required: true,
-                },
-                name: {
-                    type: String,
-                    required: true,
-                },
-                slug: {
-                    type: String,
-                    required: true,
-                },
-                image: {
-                    type: String,
-                    required: true,
-                },
-                price: {
-                    type: Number,
-                    required: true,
-                    min: 0,
-                },
-                originalPrice: {
-                    type: Number,
-                    required: true,
-                    min: 0,
-                },
-                size: {
-                    type: String,
-                    required: true,
-                },
-                quantity: {
-                    type: Number,
-                    required: true,
-                    min: 1,
-                },
+        items: {
+            type: [orderItemSchema],
+            required: true,
+            validate: {
+                validator: (items: IOrderItem[]) => items.length > 0,
+                message: "An order must contain at least one item",
             },
-        ],
+        },
 
         shippingAddress: {
-            fullName: {
-                type: String,
-                required: true,
-            },
-            phoneNumber: {
-                type: String,
-                required: true,
-            },
-            address: {
-                type: String,
-                required: true,
-            },
-            addressLine2: String,
-            landmark: String,
-            city: {
-                type: String,
-                required: true,
-            },
-            state: {
-                type: String,
-                required: true,
-            },
-            postalCode: {
-                type: String,
-                required: true,
-            },
-            country: {
-                type: String,
-                required: true,
-            },
+            type: shippingAddressSchema,
+            required: true,
         },
 
         subtotal: {
@@ -165,9 +241,23 @@ const orderSchema = new Schema<IOrder>(
             min: 0,
         },
 
+        couponCode: {
+            type: String,
+            default: null,
+            trim: true,
+            uppercase: true,
+        },
+
+        walletMoneyUsed: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
         paymentMethod: {
             type: String,
             enum: ["COD", "ONLINE", "WALLET"],
+            default: "COD",
             required: true,
         },
 
@@ -175,6 +265,7 @@ const orderSchema = new Schema<IOrder>(
             type: String,
             enum: ["PENDING", "PAID", "FAILED", "REFUNDED"],
             default: "PENDING",
+            required: true,
         },
 
         orderStatus: {
@@ -190,32 +281,13 @@ const orderSchema = new Schema<IOrder>(
                 "RETURNED",
             ],
             default: "PENDING",
+            required: true,
         },
 
-        rewards: [
-            {
-                userId: {
-                    type: Schema.Types.ObjectId,
-                    ref: "User",
-                    required: true,
-                },
-                type: {
-                    type: String,
-                    enum: [
-                        "first_order",
-                        "purchase_reward",
-                        "referral_reward",
-                        "shopping_reward",
-                    ],
-                    required: true,
-                },
-                amount: {
-                    type: Number,
-                    required: true,
-                    min: 0,
-                },
-            },
-        ],
+        rewards: {
+            type: [orderRewardSchema],
+            default: [],
+        },
 
         rewardsProcessed: {
             type: Boolean,
@@ -226,6 +298,12 @@ const orderSchema = new Schema<IOrder>(
         timestamps: true,
     }
 );
+
+orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ orderStatus: 1, createdAt: -1 });
+orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+orderSchema.index({ couponCode: 1, userId: 1 });
+orderSchema.index({ "items.productId": 1 });
 
 const Order: Model<IOrder> =
     (mongoose.models.Order as Model<IOrder>) ||
