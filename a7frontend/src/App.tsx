@@ -13,6 +13,7 @@ import Admin from "./pages/admin/Admin";
 import Cart from "./pages/Cart";
 import Categories from "./pages/admin/Categories";
 import Products from "./pages/admin/Products";
+import Wallet from "./pages/Wallet";
 
 const MainLayout = () => {
     return (
@@ -44,6 +45,7 @@ function App() {
                     <Route path="/shop" element={<Shop />} />
                     <Route path="/product/:productId" element={<Product />} />
                     <Route path="/cart" element={<Cart />} />
+                    <Route path="/wallet" element={<Wallet />} />
 
                     <Route path="/admin" element={<Admin />} />
                     <Route path="/admin/categories" element={<Categories />} />
