@@ -60,7 +60,7 @@ const generateAccessAndRefreshTokens = async (
         `refreshToken:${user._id}`,
         refreshToken,
         "EX",
-        60 * 60 * 24 * 14
+        14 * 24 * 60 * 60
     );
 
     return {
