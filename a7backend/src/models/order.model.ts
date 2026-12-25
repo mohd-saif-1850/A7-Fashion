@@ -33,29 +33,54 @@ export interface IOrderReward {
     amount: number;
 }
 
+export type PaymentMethod = "COD" | "ONLINE" | "WALLET";
+
+export type PaymentStatus =
+    | "PENDING"
+    | "PARTIALLY_PAID"
+    | "PAID"
+    | "FAILED"
+    | "REFUNDED";
+
+export type OrderStatus =
+    | "PENDING"
+    | "CONFIRMED"
+    | "PROCESSING"
+    | "SHIPPED"
+    | "DELIVERED"
+    | "COMPLETED"
+    | "CANCELLED"
+    | "RETURNED";
+
 export interface IOrder extends mongoose.Document {
     userId: Types.ObjectId;
     items: IOrderItem[];
     shippingAddress: IShippingAddress;
+
     subtotal: number;
     discount: number;
     shippingFee: number;
     totalAmount: number;
-    paymentMethod: "COD" | "ONLINE" | "WALLET";
-    paymentStatus: "PENDING" | "PAID" | "FAILED" | "REFUNDED";
-    orderStatus:
-        | "PENDING"
-        | "CONFIRMED"
-        | "PROCESSING"
-        | "SHIPPED"
-        | "DELIVERED"
-        | "COMPLETED"
-        | "CANCELLED"
-        | "RETURNED";
+
+    paymentMethod: PaymentMethod;
+    paymentStatus: PaymentStatus;
+
+    razorpayOrderId: string | null;
+    razorpayPaymentId: string | null;
+
+    onlinePaidAmount: number;
+    codAdvanceAmount: number;
+    codRemainingAmount: number;
+
+    walletMoneyUsed: number;
+
+    orderStatus: OrderStatus;
+
     rewards: IOrderReward[];
     rewardsProcessed: boolean;
+
     couponCode: string | null;
-    walletMoneyUsed: number;
+
     createdAt: Date;
     updatedAt: Date;
 }
@@ -263,9 +288,45 @@ const orderSchema = new Schema<IOrder>(
 
         paymentStatus: {
             type: String,
-            enum: ["PENDING", "PAID", "FAILED", "REFUNDED"],
+            enum: [
+                "PENDING",
+                "PARTIALLY_PAID",
+                "PAID",
+                "FAILED",
+                "REFUNDED",
+            ],
             default: "PENDING",
             required: true,
+        },
+
+        razorpayOrderId: {
+            type: String,
+            default: null,
+            trim: true,
+        },
+
+        razorpayPaymentId: {
+            type: String,
+            default: null,
+            trim: true,
+        },
+
+        onlinePaidAmount: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
+        codAdvanceAmount: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
+        codRemainingAmount: {
+            type: Number,
+            default: 0,
+            min: 0,
         },
 
         orderStatus: {
@@ -304,6 +365,26 @@ orderSchema.index({ orderStatus: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
 orderSchema.index({ couponCode: 1, userId: 1 });
 orderSchema.index({ "items.productId": 1 });
+
+orderSchema.index(
+    { razorpayOrderId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            razorpayOrderId: { $type: "string" },
+        },
+    }
+);
+
+orderSchema.index(
+    { razorpayPaymentId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            razorpayPaymentId: { $type: "string" },
+        },
+    }
+);
 
 const Order: Model<IOrder> =
     (mongoose.models.Order as Model<IOrder>) ||

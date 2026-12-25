@@ -13,6 +13,7 @@ import {
     validateOffer,
     sendOrderConfirmationOtp,
     verifyOrderConfirmationOtp,
+    verifyPayment,
 } from "../controllers/order.controller";
 import verifyJWT from "../middlewares/auth.middleware";
 
@@ -21,6 +22,8 @@ const router = Router();
 router.use(verifyJWT);
 
 router.post("/place", placeOrder);
+
+router.post("/verify-payment", verifyPayment);
 
 router.get("/my-orders", getAllOrder);
 router.get("/:orderId", getOrder);

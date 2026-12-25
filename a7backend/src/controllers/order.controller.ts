@@ -12,6 +12,8 @@ import sendEmail from "../services/sendEmail"
 import { confirmOrderLayout } from "../emails/confirmOrderLayout";
 import { orderCancelledLayout } from "../emails/orderCancellationLayout";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
+import { randomUUID, createHmac } from "crypto";
+import razorpay from "../config/razorpay";
 
 const ORDER_STATUSES: IOrder["orderStatus"][] = [
     "PENDING",
@@ -39,6 +41,10 @@ const SHIPPING_FEE = 0;
 const OTP_EXPIRY = 600;
 const OTP_COOLDOWN = 60;
 const OTP_MAX_ATTEMPTS = 5;
+
+const COD_ADVANCE_AMOUNT = 70;
+const CHECKOUT_LOCK_TTL = 120;
+const PENDING_ORDER_TTL = 15 * 60;
 
 const getValidOrderId = (value: unknown): string => {
     if (typeof value !== "string" || !mongoose.isValidObjectId(value)) {
@@ -494,16 +500,145 @@ export const placeOrder = async (
     res: Response
 ) => {
     let session: mongoose.ClientSession | undefined;
+
     const userId = getUserId(req);
-    const cartKey = `cart:${userId.toString()}`;
+    const userIdString = userId.toString();
+    const cartKey = `cart:${userIdString}`;
+
+    const lockKey = `checkout:lock:${userIdString}`;
+    const pendingKey = `checkout:pending:${userIdString}`;
+
+    const lockToken = randomUUID();
+
+    let lockAcquired = false;
+
+    const orderHolder: { order: IOrder | null } = {
+        order: null,
+    };
+
+    const roundMoney = (amount: number) =>
+        Math.round((amount + Number.EPSILON) * 100) / 100;
+
+    const releaseLock = async () => {
+        if (!lockAcquired) return;
+
+        await redis.eval(
+            `
+                if redis.call("GET", KEYS[1]) == ARGV[1] then
+                    return redis.call("DEL", KEYS[1])
+                end
+
+                return 0
+            `,
+            1,
+            lockKey,
+            lockToken
+        );
+
+        lockAcquired = false;
+    };
+
+    const rollbackOrder = async (order: IOrder) => {
+        const rollbackSession = await mongoose.startSession();
+
+        try {
+            await rollbackSession.withTransaction(async () => {
+                const currentOrder = await Order.findOne({
+                    _id: order._id,
+                    paymentStatus: "PENDING",
+                    orderStatus: "PENDING",
+                }).session(rollbackSession);
+
+                if (!currentOrder) return;
+
+                await restoreOrderStock(
+                    currentOrder,
+                    rollbackSession
+                );
+
+                await releaseOfferUsage(
+                    currentOrder.couponCode,
+                    rollbackSession
+                );
+
+                if (currentOrder.walletMoneyUsed > 0) {
+                    await User.updateOne(
+                        { _id: currentOrder.userId },
+                        {
+                            $inc: {
+                                walletBalance: currentOrder.walletMoneyUsed,
+                            },
+                        },
+                        { session: rollbackSession }
+                    );
+                }
+
+                await Order.deleteOne(
+                    { _id: currentOrder._id },
+                    { session: rollbackSession }
+                );
+            });
+        } finally {
+            await rollbackSession.endSession();
+        }
+    };
 
     try {
+        const acquired = await redis.set(
+            lockKey,
+            lockToken,
+            "EX",
+            CHECKOUT_LOCK_TTL,
+            "NX"
+        );
+
+        if (!acquired) {
+            throw new apiError(
+                409,
+                "Another checkout request is already in progress. Please wait."
+            );
+        }
+
+        lockAcquired = true;
+
+        const existingPendingOrder = await redis.get(pendingKey);
+
+        if (existingPendingOrder) {
+            const pendingOrder = await Order.findOne({
+                _id: existingPendingOrder,
+                userId,
+                paymentStatus: "PENDING",
+                orderStatus: "PENDING",
+            });
+
+            if (pendingOrder) {
+                throw new apiError(
+                    409,
+                    "You already have a pending payment. Please complete or cancel it first."
+                );
+            }
+
+            await redis.del(pendingKey);
+        }
+
+        const paymentMethod: unknown = req.body.paymentMethod;
+        const useWallet = req.body.useWallet === true;
+
+        if (
+            paymentMethod !== "COD" &&
+            paymentMethod !== "ONLINE"
+        ) {
+            throw new apiError(400, "Invalid payment method");
+        }
+
         const cart = await redis.hgetall(cartKey);
         const cartItems = getCartItems(cart);
 
-        session = await mongoose.startSession();
+        if (!cartItems.length) {
+            throw new apiError(400, "Your cart is empty");
+        }
 
-        let createdOrder: IOrder | null = null;
+        session = await mongoose.startSession();
 
         await session.withTransaction(async () => {
             const user = await User.findById(userId).session(session!);
@@ -519,14 +654,21 @@ export const placeOrder = async (
 
             const shippingAddress = address || await Address.findOne({
                 userId,
-            }).sort({ createdAt: -1 }).session(session!);
+            })
+                .sort({ createdAt: -1 })
+                .session(session!);
 
             if (!shippingAddress) {
-                throw new apiError(400, "Please add a shipping address first");
+                throw new apiError(
+                    400,
+                    "Please add a shipping address first"
+                );
             }
 
             const products = await Product.find({
-                _id: { $in: cartItems.map((item) => item.productId) },
+                _id: {
+                    $in: cartItems.map((item) => item.productId),
+                },
                 isActive: true,
             }).session(session!);
 
@@ -540,17 +682,26 @@ export const placeOrder = async (
             let subtotal = 0;
 
             const orderItems = cartItems.map((item) => {
-                const product = productMap.get(item.productId.toString());
+                const product = productMap.get(
+                    item.productId.toString()
+                );
 
                 if (!product) {
-                    throw new apiError(404, "One or more products are unavailable");
+                    throw new apiError(
+                        404,
+                        "One or more products are unavailable"
+                    );
                 }
 
                 const productSize = product.sizes.find(
-                    (size) => size.size.toUpperCase() === item.size
+                    (size) =>
+                        size.size.toUpperCase() === item.size
                 );
 
-                if (!productSize || productSize.stock < item.quantity) {
+                if (
+                    !productSize ||
+                    productSize.stock < item.quantity
+                ) {
                     throw new apiError(
                         400,
                         `${product.name} is out of stock for size ${item.size}`
@@ -583,7 +734,10 @@ export const placeOrder = async (
                 };
             });
 
+            subtotal = roundMoney(subtotal);
+
             const shippingFee = SHIPPING_FEE;
+
             const couponCode =
                 typeof req.body.couponCode === "string"
                     ? req.body.couponCode
@@ -599,10 +753,92 @@ export const placeOrder = async (
             );
 
             const discount = offerResult.discount;
-            const totalAmount = Math.max(
-                0,
-                subtotal + shippingFee - discount
+
+            const totalAmount = roundMoney(
+                Math.max(0, subtotal + shippingFee - discount)
             );
+
+            if (!Number.isFinite(totalAmount)) {
+                throw new apiError(400, "Invalid order amount");
+            }
+
+            if (paymentMethod === "COD" && totalAmount <= 0) {
+                throw new apiError(
+                    400,
+                    "COD is not available for a zero-value order"
+                );
+            }
+
+            const codAdvanceAmount =
+                paymentMethod === "COD"
+                    ? roundMoney(
+                        Math.min(COD_ADVANCE_AMOUNT, totalAmount)
+                    )
+                    : 0;
+
+            const codRemainingBeforeWallet =
+                paymentMethod === "COD"
+                    ? roundMoney(totalAmount - codAdvanceAmount)
+                    : 0;
+
+            const walletBalance = Math.max(
+                0,
+                roundMoney(Number(user.walletBalance) || 0)
+            );
+
+            const eligibleWalletAmount =
+                walletBalance < 100
+                    ? walletBalance
+                    : roundMoney(walletBalance * 0.5);
+
+            const walletUsageLimit =
+                paymentMethod === "COD"
+                    ? codRemainingBeforeWallet
+                    : totalAmount;
+
+            const walletMoneyUsed = useWallet
+                ? roundMoney(
+                    Math.min(
+                        eligibleWalletAmount,
+                        walletUsageLimit
+                    )
+                )
+                : 0;
+
+            if (walletMoneyUsed > 0) {
+                const walletUpdate = await User.updateOne(
+                    {
+                        _id: userId,
+                        walletBalance: {
+                            $gte: walletMoneyUsed,
+                        },
+                    },
+                    {
+                        $inc: {
+                            walletBalance: -walletMoneyUsed,
+                        },
+                    },
+                    {
+                        session: session!,
+                    }
+                );
+
+                if (walletUpdate.modifiedCount !== 1) {
+                    throw new apiError(
+                        409,
+                        "Your wallet balance changed. Please try again."
+                    );
+                }
+            }
+
+            const codRemainingAmount =
+                paymentMethod === "COD"
+                    ? roundMoney(
+                        totalAmount -
+                        codAdvanceAmount -
+                        walletMoneyUsed
+                    )
+                    : 0;
 
             for (const item of cartItems) {
                 const result = await Product.updateOne(
@@ -612,7 +848,9 @@ export const placeOrder = async (
                         sizes: {
                             $elemMatch: {
                                 size: item.size,
-                                stock: { $gte: item.quantity },
+                                stock: {
+                                    $gte: item.quantity,
+                                },
                             },
                         },
                     },
@@ -637,31 +875,58 @@ export const placeOrder = async (
                 }
             }
 
+            const isWalletOnlyOrder =
+                paymentMethod === "ONLINE" &&
+                totalAmount - walletMoneyUsed <= 0;
+
             const [order] = await Order.create(
                 [
                     {
                         userId,
-                        items: orderItems.map(({ categoryId, ...item }) => item),
+
+                        items: orderItems.map(
+                            ({ categoryId, ...item }) => item
+                        ),
+
                         shippingAddress: {
                             fullName: shippingAddress.fullName,
                             phoneNumber: shippingAddress.phoneNumber,
                             address: shippingAddress.address,
-                            addressLine2: shippingAddress.addressLine2 || "",
-                            landmark: shippingAddress.landmark || "",
+                            addressLine2:
+                                shippingAddress.addressLine2 || "",
+                            landmark:
+                                shippingAddress.landmark || "",
                             city: shippingAddress.city,
                             state: shippingAddress.state,
                             postalCode: shippingAddress.postalCode,
                             country: shippingAddress.country,
                         },
+
                         subtotal,
                         discount,
                         shippingFee,
                         totalAmount,
-                        couponCode: offerResult.couponCode || null,
-                        walletMoneyUsed: 0,
-                        paymentMethod: "COD",
-                        paymentStatus: "PENDING",
-                        orderStatus: "PENDING",
+
+                        couponCode:
+                            offerResult.couponCode || null,
+
+                        paymentMethod,
+                        paymentStatus: isWalletOnlyOrder
+                            ? "PAID"
+                            : "PENDING",
+                        orderStatus: isWalletOnlyOrder
+                            ? "CONFIRMED"
+                            : "PENDING",
+
+                        razorpayOrderId: null,
+                        razorpayPaymentId: null,
+
+                        onlinePaidAmount: 0,
+                        codAdvanceAmount,
+                        codRemainingAmount,
+
+                        walletMoneyUsed,
+
                         rewards: [],
                         rewardsProcessed: false,
                     },
@@ -670,22 +935,141 @@ export const placeOrder = async (
             );
 
             if (!order) {
-                throw new apiError(500, "Order creation failed");
+                throw new apiError(
+                    500,
+                    "Order creation failed"
+                );
             }
 
-            createdOrder = order;
+            orderHolder.order = order;
         });
 
+        const createdOrder = orderHolder.order;
+
         if (!createdOrder) {
-            throw new apiError(500, "Order creation failed");
+            throw new apiError(
+                500,
+                "Order creation failed"
+            );
+        }
+
+        const paymentAmount =
+            paymentMethod === "COD"
+                ? createdOrder.codAdvanceAmount
+                : roundMoney(
+                    createdOrder.totalAmount -
+                    createdOrder.walletMoneyUsed
+                );
+
+        if (paymentMethod === "ONLINE" && paymentAmount <= 0) {
+            await redis.del(cartKey);
+
+            return res.status(201).json({
+                success: true,
+                message: "Order placed successfully using your wallet.",
+                data: {
+                    order: createdOrder,
+                    paymentRequired: false,
+                },
+            });
+        }
+
+        const amountInPaise = Math.round(paymentAmount * 100);
+
+        if (
+            !Number.isSafeInteger(amountInPaise) ||
+            amountInPaise <= 0
+        ) {
+            await rollbackOrder(createdOrder);
+
+            throw new apiError(
+                400,
+                "Invalid payment amount"
+            );
+        }
+
+        let razorpayOrder;
+
+        try {
+            razorpayOrder = await razorpay.orders.create({
+                amount: amountInPaise,
+                currency: "INR",
+                receipt: createdOrder._id.toString(),
+                notes: {
+                    internalOrderId: createdOrder._id.toString(),
+                    userId: userIdString,
+                    paymentMethod,
+                    walletMoneyUsed: createdOrder.walletMoneyUsed.toString(),
+                },
+            });
+
+            createdOrder.razorpayOrderId = razorpayOrder.id;
+
+            await createdOrder.save();
+
+            await redis.set(
+                pendingKey,
+                createdOrder._id.toString(),
+                "EX",
+                PENDING_ORDER_TTL
+            );
+
+            await redis.set(
+                `checkout:order:${createdOrder._id.toString()}`,
+                JSON.stringify({
+                    userId: userIdString,
+                    razorpayOrderId: razorpayOrder.id,
+                    amount: paymentAmount,
+                    paymentMethod,
+                }),
+                "EX",
+                PENDING_ORDER_TTL
+            );
+
+            await redis.set(
+                `checkout:payment:${razorpayOrder.id}`,
+                createdOrder._id.toString(),
+                "EX",
+                PENDING_ORDER_TTL
+            );
+        } catch (razorpayError) {
+            console.error(
+                "Razorpay Order Creation Error:",
+                razorpayError
+            );
+
+            await rollbackOrder(createdOrder);
+
+            await redis.del(
+                pendingKey,
+                `checkout:order:${createdOrder._id.toString()}`,
+                `checkout:payment:${razorpayOrder?.id || ""}`
+            );
+
+            throw new apiError(
+                502,
+                "Could not initialize payment. Please try again."
+            );
         }
 
         await redis.del(cartKey);
 
         return res.status(201).json({
             success: true,
-            message: "Order placed successfully. Awaiting order confirmation.",
-            data: createdOrder,
+            message:
+                paymentMethod === "COD"
+                    ? "COD order initialized. Please pay the advance amount."
+                    : "Online payment initialized successfully.",
+            data: {
+                order: createdOrder,
+                paymentRequired: true,
+                payment: {
+                    key: process.env.RAZORPAY_KEY_ID,
+                    razorpayOrderId: razorpayOrder.id,
+                    amount: paymentAmount,
+                    currency: "INR",
+                },
+            },
         });
     } catch (error) {
         if (error instanceof apiError) {
@@ -702,7 +1086,269 @@ export const placeOrder = async (
             message: "Something went wrong while placing your order",
         });
     } finally {
-        if (session) await session.endSession();
+        if (session) {
+            await session.endSession();
+        }
+
+        try {
+            await releaseLock();
+        } catch (lockError) {
+            console.error(
+                "Checkout Lock Release Error:",
+                lockError
+            );
+        }
+    }
+};
+
+export const verifyPayment = async (
+    req: AuthenticatedRequest,
+    res: Response
+) => {
+    try {
+        const userId = getUserId(req);
+        const userIdString = userId.toString();
+
+        const razorpayOrderId =
+            typeof req.body.razorpay_order_id === "string"
+                ? req.body.razorpay_order_id.trim()
+                : "";
+
+        const razorpayPaymentId =
+            typeof req.body.razorpay_payment_id === "string"
+                ? req.body.razorpay_payment_id.trim()
+                : "";
+
+        const razorpaySignature =
+            typeof req.body.razorpay_signature === "string"
+                ? req.body.razorpay_signature.trim()
+                : "";
+
+        if (
+            !razorpayOrderId ||
+            !razorpayPaymentId ||
+            !razorpaySignature
+        ) {
+            throw new apiError(
+                400,
+                "Payment verification details are missing"
+            );
+        }
+
+        if (!/^[a-fA-F0-9]{64}$/.test(razorpaySignature)) {
+            throw new apiError(400, "Invalid payment signature");
+        }
+
+        const order = await Order.findOne({
+            userId,
+            razorpayOrderId,
+        });
+
+        if (!order) {
+            throw new apiError(404, "Order not found");
+        }
+
+        if (
+            order.paymentMethod !== "COD" &&
+            order.paymentMethod !== "ONLINE"
+        ) {
+            throw new apiError(400, "Unsupported payment method");
+        }
+
+        if (
+            order.orderStatus === "CANCELLED" ||
+            order.orderStatus === "RETURNED"
+        ) {
+            throw new apiError(
+                400,
+                "Payment cannot be verified for this order"
+            );
+        }
+
+        const keySecret = process.env.RAZORPAY_KEY_SECRET;
+
+        if (!keySecret) {
+            throw new apiError(
+                500,
+                "Payment configuration error"
+            );
+        }
+
+        const generatedSignature = createHmac(
+            "sha256",
+            keySecret
+        )
+            .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+            .digest("hex");
+
+        const generatedBuffer = Buffer.from(
+            generatedSignature,
+            "hex"
+        );
+
+        const receivedBuffer = Buffer.from(
+            razorpaySignature,
+            "hex"
+        );
+
+        if (
+            generatedBuffer.length !== receivedBuffer.length ||
+            !timingSafeEqual(generatedBuffer, receivedBuffer)
+        ) {
+            throw new apiError(
+                400,
+                "Payment signature verification failed"
+            );
+        }
+
+        const payment = await razorpay.payments.fetch(
+            razorpayPaymentId
+        );
+
+        if (payment.order_id !== razorpayOrderId) {
+            throw new apiError(
+                400,
+                "Payment does not belong to this order"
+            );
+        }
+
+        const expectedAmount =
+            order.paymentMethod === "COD"
+                ? order.codAdvanceAmount
+                : Math.max(
+                    0,
+                    order.totalAmount - order.walletMoneyUsed
+                );
+
+        const expectedAmountInPaise = Math.round(
+            expectedAmount * 100
+        );
+
+        if (
+            payment.amount !== expectedAmountInPaise ||
+            payment.currency !== "INR"
+        ) {
+            throw new apiError(
+                400,
+                "Payment amount or currency does not match the order"
+            );
+        }
+
+        if (payment.status !== "captured") {
+            throw new apiError(
+                409,
+                `Payment is not captured. Current status: ${payment.status}`
+            );
+        }
+
+        if (order.razorpayPaymentId) {
+            if (order.razorpayPaymentId === razorpayPaymentId) {
+                return res.status(200).json({
+                    success: true,
+                    message: "Payment has already been verified",
+                    data: order,
+                });
+            }
+
+            throw new apiError(
+                409,
+                "Another payment has already been recorded for this order"
+            );
+        }
+
+        if (order.paymentStatus !== "PENDING") {
+            throw new apiError(
+                409,
+                "This order is not awaiting payment verification"
+            );
+        }
+
+        const onlinePaidAmount = expectedAmount;
+
+        const newPaymentStatus: IOrder["paymentStatus"] =
+            order.paymentMethod === "COD"
+                ? "PARTIALLY_PAID"
+                : "PAID";
+
+        const updatedOrder = await Order.findOneAndUpdate(
+            {
+                _id: order._id,
+                userId,
+                razorpayOrderId,
+                razorpayPaymentId: null,
+                paymentStatus: "PENDING",
+                orderStatus: {
+                    $nin: ["CANCELLED", "RETURNED"],
+                },
+            },
+            {
+                $set: {
+                    razorpayPaymentId,
+                    onlinePaidAmount,
+                    paymentStatus: newPaymentStatus,
+                    orderStatus: "CONFIRMED",
+                },
+            },
+            {
+                new: true,
+                runValidators: true,
+            }
+        );
+
+        if (!updatedOrder) {
+            const latestOrder = await Order.findById(order._id);
+
+            if (
+                latestOrder?.razorpayPaymentId === razorpayPaymentId
+            ) {
+                return res.status(200).json({
+                    success: true,
+                    message: "Payment has already been verified",
+                    data: latestOrder,
+                });
+            }
+
+            throw new apiError(
+                409,
+                "Order payment status changed. Please refresh and try again."
+            );
+        }
+
+        try {
+            await redis.del(
+                `checkout:pending:${userIdString}`,
+                `checkout:order:${updatedOrder._id.toString()}`,
+                `checkout:payment:${razorpayOrderId}`
+            );
+        } catch (redisError) {
+            console.error(
+                "Payment Redis Cleanup Error:",
+                redisError
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            message:
+                updatedOrder.paymentMethod === "COD"
+                    ? "COD advance payment verified successfully"
+                    : "Online payment verified successfully",
+            data: updatedOrder,
+        });
+    } catch (error) {
+        if (error instanceof apiError) {
+            return res.status(error.statusCode).json({
+                success: false,
+                message: error.message,
+            });
+        }
+
+        console.error("Verify Payment Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Something went wrong while verifying payment",
+        });
     }
 };
 
@@ -1089,7 +1735,6 @@ export const cancelOrderAdmin = async (
         if (session) await session.endSession();
     }
 };
-
 
 export const getOrder = async (
     req: AuthenticatedRequest,
