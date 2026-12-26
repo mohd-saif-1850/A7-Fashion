@@ -94,9 +94,44 @@ const formatPrice = (price: number) =>
         maximumFractionDigits: 0,
     }).format(price);
 
+const getColorHex = (color?: string) => {
+    const value = (color || "").trim().toLowerCase();
+
+    const colors: Record<string, string> = {
+        black: "#111111",
+        white: "#FFFFFF",
+        red: "#DC2626",
+        blue: "#2563EB",
+        navy: "#1E3A5F",
+        "navy blue": "#1E3A5F",
+        green: "#15803D",
+        olive: "#65743A",
+        "olive green": "#65743A",
+        beige: "#D6C2A1",
+        cream: "#F5EEDC",
+        brown: "#795548",
+        grey: "#9CA3AF",
+        gray: "#9CA3AF",
+        pink: "#EC4899",
+        yellow: "#EAB308",
+        orange: "#EA580C",
+        purple: "#9333EA",
+        maroon: "#800000",
+        charcoal: "#364152",
+        "off white": "#F8F5ED",
+    };
+
+    if (value.startsWith("#")) return value;
+
+    return colors[value] || "#D4D4D4";
+};
+
 const getDiscount = (price: number, originalPrice?: number) => {
     if (!originalPrice || originalPrice <= price) return 0;
-    return Math.round(((originalPrice - price) / originalPrice) * 100);
+
+    return Math.round(
+        ((originalPrice - price) / originalPrice) * 100
+    );
 };
 
 const extractProduct = (data: any): IProduct | null =>
@@ -112,6 +147,7 @@ const Product = () => {
 
     const [product, setProduct] = useState<IProduct | null>(null);
     const [relatedProducts, setRelatedProducts] = useState<IProduct[]>([]);
+    const [colorVariants, setColorVariants] = useState<IProduct[]>([]);
     const [selectedImage, setSelectedImage] = useState(0);
     const [selectedSize, setSelectedSize] = useState("");
     const [quantity, setQuantity] = useState(1);
@@ -178,13 +214,28 @@ const Product = () => {
                 currentProduct.category
             );
 
+            try {
+                const variantsResponse = await axios.get(
+                    `${API_URL}/products/get-product-variants/${currentProduct._id}`,
+                    { withCredentials: true }
+                );
+
+                setColorVariants(
+                    variantsResponse.data?.variants || [currentProduct]
+                );
+            } catch {
+                setColorVariants([currentProduct]);
+            }
+
             setRelatedProducts(
                 allProducts
                     .filter(
                         (item) =>
                             item._id !== currentProduct._id &&
                             item.isActive !== false &&
-                            getCategoryId(item.category) === currentCategoryId
+                            getCategoryId(item.category) === currentCategoryId &&
+                            item.name.trim().toLowerCase() !==
+                                currentProduct!.name.trim().toLowerCase()
                     )
                     .slice(0, 8)
             );
@@ -360,8 +411,10 @@ const Product = () => {
             <main className="min-h-screen bg-white px-5 py-10 sm:px-8 lg:px-12">
                 <div className="mx-auto max-w-[1400px] animate-pulse">
                     <div className="h-4 w-48 bg-neutral-100" />
+
                     <div className="mt-8 grid gap-10 lg:grid-cols-2">
                         <div className="aspect-[4/5] bg-neutral-100" />
+
                         <div className="space-y-6 py-5">
                             <div className="h-4 w-32 bg-neutral-100" />
                             <div className="h-10 w-3/4 bg-neutral-100" />
@@ -382,12 +435,15 @@ const Product = () => {
                 <p className="text-[10px] font-semibold tracking-[0.3em] text-neutral-400">
                     A7 / PRODUCT
                 </p>
+
                 <h1 className="mt-5 text-2xl font-semibold">
                     Product unavailable
                 </h1>
+
                 <p className="mt-3 max-w-md text-sm text-neutral-500">
                     {error || "We couldn't find this product."}
                 </p>
+
                 <Link
                     to="/shop"
                     className="mt-8 flex items-center gap-2 bg-black px-7 py-3.5 text-xs font-semibold tracking-widest text-white transition hover:bg-neutral-800"
@@ -406,13 +462,19 @@ const Product = () => {
                     <Link to="/" className="hover:text-black">
                         Home
                     </Link>
+
                     <FiChevronRight size={12} />
+
                     <Link to="/shop" className="hover:text-black">
                         Shop
                     </Link>
+
                     <FiChevronRight size={12} />
+
                     <span>{getCategoryName(product.category)}</span>
+
                     <FiChevronRight size={12} />
+
                     <span className="max-w-40 truncate text-neutral-800">
                         {product.name}
                     </span>
@@ -493,6 +555,7 @@ const Product = () => {
                                         >
                                             <FiArrowLeft />
                                         </button>
+
                                         <button
                                             type="button"
                                             onClick={() =>
@@ -543,6 +606,7 @@ const Product = () => {
                                         <span className="text-sm text-neutral-400 line-through">
                                             ₹{formatPrice(product.originalPrice)}
                                         </span>
+
                                         <span className="text-xs font-semibold text-green-700">
                                             Save ₹
                                             {formatPrice(
@@ -557,6 +621,55 @@ const Product = () => {
                             Inclusive of all applicable taxes
                         </p>
 
+                        {colorVariants.length > 1 && (
+                            <div className="mt-7">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-[10px] font-semibold tracking-[0.18em]">
+                                        SELECT COLOUR
+                                    </p>
+
+                                    <span className="text-xs text-neutral-500">
+                                        {product.color}
+                                    </span>
+                                </div>
+
+                                <div className="mt-4 flex flex-wrap gap-3">
+                                    {colorVariants.map((variant) => {
+                                        const active =
+                                            variant._id === product._id;
+
+                                        return (
+                                            <Link
+                                                key={variant._id}
+                                                to={`/product/${variant.slug || variant._id}`}
+                                                title={variant.color}
+                                                aria-label={`View ${variant.color} ${variant.name}`}
+                                                aria-current={active ? "page" : undefined}
+                                                className={`flex items-center gap-2 border px-3 py-2 transition ${
+                                                    active
+                                                        ? "border-black"
+                                                        : "border-neutral-200 hover:border-black"
+                                                }`}
+                                            >
+                                                <span
+                                                    className="h-5 w-5 rounded-full border border-black/10"
+                                                    style={{
+                                                        backgroundColor: getColorHex(
+                                                            variant.color
+                                                        ),
+                                                    }}
+                                                />
+
+                                                <span className="text-[10px] font-medium">
+                                                    {variant.color}
+                                                </span>
+                                            </Link>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
                         <div className="my-7 border-t border-neutral-200" />
 
                         <div>
@@ -564,6 +677,7 @@ const Product = () => {
                                 <p className="text-[10px] font-semibold tracking-[0.18em]">
                                     SELECT YOUR SIZE
                                 </p>
+
                                 <span className="text-[10px] text-neutral-400">
                                     {availableSizes.length} sizes available
                                 </span>
@@ -592,6 +706,7 @@ const Product = () => {
                                             }`}
                                         >
                                             {item.size}
+
                                             {!available && (
                                                 <span className="absolute inset-0 rotate-[-45deg] border-t border-neutral-300" />
                                             )}
@@ -683,10 +798,12 @@ const Product = () => {
                         <div className="mt-6 border-y border-neutral-200">
                             <div className="flex items-center gap-4 border-b border-neutral-100 py-5">
                                 <FiTruck size={19} className="shrink-0 text-neutral-500" />
+
                                 <div>
                                     <p className="text-xs font-medium">
                                         Delivery information
                                     </p>
+
                                     <p className="mt-1 text-[10px] text-neutral-500">
                                         Shipping options and availability are shown during checkout.
                                     </p>
@@ -695,10 +812,12 @@ const Product = () => {
 
                             <div className="flex items-center gap-4 py-5">
                                 <FiShield size={19} className="shrink-0 text-neutral-500" />
+
                                 <div>
                                     <p className="text-xs font-medium">
                                         Secure shopping
                                     </p>
+
                                     <p className="mt-1 text-[10px] text-neutral-500">
                                         Your order is processed through our secure checkout.
                                     </p>
@@ -748,7 +867,12 @@ const Product = () => {
                                         ["Fabric", product.fabric],
                                         ["Design", product.design],
                                         ["Fit", product.fit],
-                                        ["Available sizes", availableSizes.map((item) => item.size).join(", ")],
+                                        [
+                                            "Available sizes",
+                                            availableSizes
+                                                .map((item) => item.size)
+                                                .join(", "),
+                                        ],
                                     ]
                                         .filter((item) => Boolean(item[1]))
                                         .map(([label, value]) => (
@@ -759,6 +883,7 @@ const Product = () => {
                                                 <span className="text-neutral-400">
                                                     {label}
                                                 </span>
+
                                                 <span className="text-right font-medium text-neutral-800">
                                                     {value}
                                                 </span>
@@ -777,9 +902,11 @@ const Product = () => {
                                 <p className="text-[10px] font-semibold tracking-[0.3em] text-neutral-400">
                                     COMPLETE YOUR COLLECTION
                                 </p>
+
                                 <h2 className="mt-3 text-2xl font-medium tracking-tight sm:text-3xl">
                                     More from {getCategoryName(product.category)}
                                 </h2>
+
                                 <p className="mt-2 text-xs text-neutral-500">
                                     Discover more pieces from this collection.
                                 </p>
@@ -797,6 +924,7 @@ const Product = () => {
                         <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-9 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-4">
                             {relatedProducts.map((item) => {
                                 const image = getProductImages(item)[0];
+
                                 const itemDiscount = getDiscount(
                                     item.price,
                                     item.originalPrice
@@ -804,7 +932,7 @@ const Product = () => {
 
                                 return (
                                     <Link
-                                        to={`/product/${item.slug}`}
+                                        to={`/product/${item.slug || item._id}`}
                                         key={item._id}
                                         className="group min-w-0"
                                     >
@@ -864,6 +992,7 @@ const Product = () => {
                     <p className="text-[10px] font-semibold tracking-[0.3em] text-neutral-400">
                         A7 FASHION
                     </p>
+
                     <p className="mt-3 text-xs text-neutral-500">
                         Designed for everyday confidence.
                     </p>

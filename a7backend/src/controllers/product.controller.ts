@@ -16,6 +16,14 @@ const createSlug = (name: string): string => {
         .replace(/^-|-$/g, "");
 };
 
+const createVariantSlug = (
+    name: string,
+    color: string,
+    categorySlug: string
+): string => {
+    return createSlug(`${name}-${color}-${categorySlug}`);
+};
+
 const escapeRegex = (value: string): string => {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
@@ -104,7 +112,8 @@ export const createProduct = async (
         }
 
         const invalidSizes = parsedSizes.some(
-            (item: { size: string }) => !categoryExists.sizes.includes(item.size)
+            (item: { size: string }) =>
+                !categoryExists.sizes.includes(item.size)
         );
 
         if (invalidSizes) {
@@ -114,14 +123,18 @@ export const createProduct = async (
             });
         }
 
-        const slug = createSlug(name);
+        const slug = createVariantSlug(
+            name,
+            color,
+            categoryExists.slug
+        );
 
         const existingProduct = await Product.findOne({ slug });
 
         if (existingProduct) {
             return res.status(409).json({
                 success: false,
-                message: "Product already exists",
+                message: "A product with this name, colour and category already exists",
             });
         }
 
@@ -243,22 +256,6 @@ export const updateProduct = async (
             }
         }
 
-        if (updates.name) {
-            updates.slug = createSlug(updates.name);
-
-            const existingProduct = await Product.findOne({
-                slug: updates.slug,
-                _id: { $ne: product._id },
-            });
-
-            if (existingProduct) {
-                return res.status(409).json({
-                    success: false,
-                    message: "Product name already exists",
-                });
-            }
-        }
-
         const categoryId = updates.category ?? product.category.toString();
 
         const categoryExists = await validateCategory(categoryId);
@@ -282,6 +279,33 @@ export const updateProduct = async (
                 success: false,
                 message: "One or more sizes are not allowed for this category",
             });
+        }
+
+        if (
+            updates.name !== undefined ||
+            updates.color !== undefined ||
+            updates.category !== undefined
+        ) {
+            const nextName = updates.name ?? product.name;
+            const nextColor = updates.color ?? product.color;
+
+            updates.slug = createVariantSlug(
+                nextName,
+                nextColor,
+                categoryExists.slug
+            );
+
+            const existingProduct = await Product.findOne({
+                slug: updates.slug,
+                _id: { $ne: product._id },
+            });
+
+            if (existingProduct) {
+                return res.status(409).json({
+                    success: false,
+                    message: "A product with this name, colour and category already exists",
+                });
+            }
         }
 
         const files = req.files as Express.Multer.File[];
@@ -498,6 +522,95 @@ export const getAllProducts = async (
     }
 };
 
+export const searchProducts = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const query = String(req.query.q || "").trim();
+
+        const page = Math.max(Number(req.query.page) || 1, 1);
+        const limit = Math.min(
+            Math.max(Number(req.query.limit) || 12, 1),
+            40
+        );
+
+        if (query.length < 2) {
+            return res.status(400).json({
+                success: false,
+                message: "Search query must contain at least 2 characters.",
+            });
+        }
+
+        if (query.length > 100) {
+            return res.status(400).json({
+                success: false,
+                message: "Search query is too long.",
+            });
+        }
+
+        const regex = new RegExp(escapeRegex(query), "i");
+
+        const matchingCategories = await Category.find({
+            name: regex,
+            isActive: true,
+        }).select("_id").lean();
+
+        const categoryIds = matchingCategories.map(
+            (category) => category._id
+        );
+
+        const filter = {
+            isActive: true,
+            $or: [
+                { name: regex },
+                { brand: regex },
+                { color: regex },
+                { material: regex },
+                { fabric: regex },
+                { design: regex },
+                { description: regex },
+                ...(categoryIds.length
+                    ? [{ category: { $in: categoryIds } }]
+                    : []),
+            ],
+        };
+
+        const skip = (page - 1) * limit;
+
+        const [products, totalProducts] = await Promise.all([
+            Product.find(filter)
+                .populate("category", "name slug")
+                .sort({
+                    priority: -1,
+                    createdAt: -1,
+                })
+                .skip(skip)
+                .limit(limit)
+                .lean(),
+
+            Product.countDocuments(filter),
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: "Products searched successfully.",
+            query,
+            totalProducts,
+            currentPage: page,
+            totalPages: Math.ceil(totalProducts / limit),
+            products,
+        });
+    } catch (error) {
+        console.error("Product search error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to search products.",
+        });
+    }
+};
+
 export const getAllProductsAdmin = async (
     req: AuthenticatedRequest,
     res: Response
@@ -549,6 +662,46 @@ export const getAllProductsAdmin = async (
     }
 };
 
+export const getProductVariants = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const productId = String(req.params.productId);
+
+        const product = await Product.findOne({
+            _id: productId,
+            isActive: true,
+        }).select("name category");
+
+        if (!product) {
+            return res.status(404).json({
+                success: false,
+                message: "Product not found",
+            });
+        }
+
+        const variants = await Product.find({
+            name: product.name,
+            category: product.category,
+            isActive: true,
+        })
+            .populate("category", "name slug")
+            .sort({ color: 1, priority: -1, createdAt: -1 })
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            variants,
+        });
+    } catch (error: any) {
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
+
 export const getProductAdmin = async (
     req: AuthenticatedRequest,
     res: Response
@@ -578,6 +731,117 @@ export const getProductAdmin = async (
         return res.status(200).json({
             success: true,
             product,
+        });
+    } catch (error: any) {
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
+
+export const getSearchSuggestions = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const query = String(req.query.q || "").trim();
+
+        if (query.length < 2) {
+            return res.status(200).json({
+                success: true,
+                query,
+                totalProducts: 0,
+                products: [],
+            });
+        }
+
+        if (query.length > 100) {
+            return res.status(400).json({
+                success: false,
+                message: "Search query is too long.",
+            });
+        }
+
+        const regex = new RegExp(escapeRegex(query), "i");
+
+        const matchingCategories = await Category.find({
+            name: regex,
+            isActive: true,
+        })
+            .select("_id")
+            .lean();
+
+        const categoryIds = matchingCategories.map(
+            (category) => category._id
+        );
+
+        const filter = {
+            isActive: true,
+            $or: [
+                { name: regex },
+                { brand: regex },
+                { color: regex },
+                { material: regex },
+                { fabric: regex },
+                { design: regex },
+                { description: regex },
+                ...(categoryIds.length
+                    ? [{ category: { $in: categoryIds } }]
+                    : []),
+            ],
+        };
+
+        const products = await Product.find(filter)
+            .select(
+                "name slug brand color price originalPrice media images category"
+            )
+            .populate("category", "name slug")
+            .sort({
+                priority: -1,
+                createdAt: -1,
+            })
+            .limit(6)
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            query,
+            totalProducts: products.length,
+            products,
+        });
+    } catch (error) {
+        console.error("Search suggestions error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to load search suggestions.",
+        });
+    }
+};
+
+export const getNewArrivals = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const limit = Math.min(
+            Math.max(Number(req.query.limit) || 8, 1),
+            40
+        );
+
+        const products = await Product.find({
+            isActive: true,
+        })
+            .populate("category", "name slug")
+            .sort({ createdAt: -1 })
+            .limit(limit)
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            totalProducts: products.length,
+            products,
         });
     } catch (error: any) {
         return res.status(500).json({

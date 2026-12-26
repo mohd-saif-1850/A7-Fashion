@@ -18,6 +18,13 @@ import Promotions from "./pages/admin/Promotions";
 import Checkout from "./pages/Checkout";
 import MyOrders from "./pages/MyOrders";
 import AdminOrders from "./pages/admin/AllOrders";
+import SearchResults from "./pages/SearchResults";
+import ReferAndEarn from "./pages/ReferAndEarn";
+import NewArrivals from "./pages/NewArrivals";
+import ContactUs from "./pages/ContactUs";
+import AboutUs from "./pages/AboutUs";
+import ReturnPolicy from "./pages/ReturnPolicy";
+import TermsAndConditions from "./pages/TandC";
 
 const MainLayout = () => {
     return (
@@ -52,6 +59,13 @@ function App() {
                     <Route path="/wallet" element={<Wallet />} />
                     <Route path="/checkout" element={<Checkout />} />
                     <Route path="/orders" element={<MyOrders />} />
+                    <Route path="/search" element={<SearchResults />} />
+                    <Route path="/refer-and-earn" element={<ReferAndEarn />} />
+                    <Route path="/new-arrivals" element={<NewArrivals />} />
+                    <Route path="/contact" element={<ContactUs />} />
+                    <Route path="/about" element={<AboutUs />} />
+                    <Route path="/return-policy" element={<ReturnPolicy />} />
+                    <Route path="/terms-and-conditions" element={<TermsAndConditions />} />
 
                     <Route path="/admin" element={<Admin />} />
                     <Route path="/admin/categories" element={<Categories />} />
