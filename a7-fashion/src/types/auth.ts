@@ -5,6 +5,10 @@ export interface User {
     phoneNumber?: string;
     role: "user" | "admin";
     isNew?: boolean;
+    referralCode?: string;
+    walletBalance?: number;
+    isEmailVerified?: boolean;
+    isPhoneVerified?: boolean;
 }
 
 export interface AuthSession {

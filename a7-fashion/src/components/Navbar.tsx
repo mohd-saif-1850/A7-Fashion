@@ -47,7 +47,7 @@
   const accountLinks = [
     {
       name: "My Account",
-      path: "/(tabs)/profile",
+      path: "/profile",
       icon: "person-outline",
       protected: true,
     },

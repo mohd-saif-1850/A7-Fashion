@@ -18,6 +18,9 @@
         "backgroundColor": "#FFFFFF"
       },
       "permissions": []
-    }
+    },
+    "plugins": [
+      "expo-sharing"
+    ]
   }
 }
