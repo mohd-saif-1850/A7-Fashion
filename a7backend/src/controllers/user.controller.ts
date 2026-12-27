@@ -188,6 +188,102 @@ const verifyOTP = async (
     }
 };
 
+export const verifyMobileAuthOtp = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const validation = verifyOTPValidator.safeParse(req.body);
+
+        if (!validation.success) {
+            return next(
+                new apiError(
+                    400,
+                    "Invalid email, phone number, or verification code.",
+                    validation.error.issues
+                )
+            );
+        }
+
+        const { email, otp } = validation.data;
+
+        const otpKey = `otp:${email}`;
+        const storedOtpData = await redis.get(otpKey);
+
+        if (!storedOtpData) {
+            return next(
+                new apiError(400, "Verification code expired or not found.")
+            );
+        }
+
+        const { otpHash, phoneNumber } = JSON.parse(storedOtpData);
+
+        const submittedOtpHash = crypto
+            .createHash("sha256")
+            .update(otp)
+            .digest("hex");
+
+        const storedBuffer = Buffer.from(otpHash);
+        const submittedBuffer = Buffer.from(submittedOtpHash);
+
+        if (
+            storedBuffer.length !== submittedBuffer.length ||
+            !crypto.timingSafeEqual(storedBuffer, submittedBuffer)
+        ) {
+            return next(
+                new apiError(400, "Invalid verification code.")
+            );
+        }
+
+        let user = await User.findOne({ email });
+        let isNewUser = false;
+
+        if (!user) {
+            const referralCode = await generateReferralCode();
+
+            user = await User.create({
+                email,
+                phoneNumber,
+                role: "user",
+                isEmailVerified: true,
+                isPhoneVerified: false,
+                referralCode: referralCode.toString()
+            });
+
+            isNewUser = true;
+        }
+
+        const { accessToken, refreshToken } =
+            await generateAccessAndRefreshTokens(user._id);
+
+        await redis.del(otpKey);
+
+        return res.status(200).json(
+            new apiResponse(
+                200,
+                isNewUser
+                    ? "Account created successfully."
+                    : "Login successful.",
+                {
+                    user: {
+                        _id: user._id,
+                        name: user.name,
+                        email: user.email,
+                        phoneNumber: user.phoneNumber,
+                        role: user.role,
+                        isNew: isNewUser
+                    },
+                    accessToken,
+                    refreshToken
+                }
+            )
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
 const verifyReferralCode = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -529,6 +625,38 @@ const logoutAccount = async (
 
         return res.status(200).json(
             new apiResponse(200, "Logged out successfully.", {})
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const logoutMobileAccount = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = req.user?._id;
+
+        if (!userId) {
+            return next(
+                new apiError(401, "Unauthorized access.")
+            );
+        }
+
+        await User.findByIdAndUpdate(userId, {
+            $set: {
+                refreshToken: null
+            }
+        });
+
+        return res.status(200).json(
+            new apiResponse(
+                200,
+                "Logged out successfully.",
+                {}
+            )
         );
     } catch (error) {
         return next(error);
