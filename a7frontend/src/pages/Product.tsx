@@ -158,7 +158,8 @@ const Product = () => {
     const [feedback, setFeedback] = useState("");
     const [loginOpen, setLoginOpen] = useState(false);
     const [activeTab, setActiveTab] = useState("description");
-    const [wishlist, setWishlist] = useState(false);
+    const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
+    const [wishlistBusy, setWishlistBusy] = useState<Set<string>>(new Set());
 
     const loadProduct = useCallback(async () => {
         if (!API_URL || !productId) {
@@ -259,6 +260,93 @@ const Product = () => {
     useEffect(() => {
         void loadProduct();
     }, [loadProduct]);
+
+    useEffect(() => {
+        if (!API_URL) return;
+
+        let cancelled = false;
+
+        const loadWishlist = async () => {
+            try {
+                const response = await axios.get(
+                    `${API_URL}/wishlist/`,
+                    { withCredentials: true }
+                );
+
+                const items = response.data?.data?.items || [];
+                const ids = new Set<string>(
+                    items.map((item: { productId: string }) =>
+                        String(item.productId)
+                    )
+                );
+
+                if (!cancelled) setWishlistIds(ids);
+            } catch {
+                if (!cancelled) setWishlistIds(new Set());
+            }
+        };
+
+        void loadWishlist();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [productId]);
+
+    const handleWishlistToggle = async (targetProductId: string) => {
+        if (!API_URL || !targetProductId) return;
+
+        setWishlistBusy((previous) => {
+            const next = new Set(previous);
+            next.add(targetProductId);
+            return next;
+        });
+
+        try {
+            const response = await axios.post(
+                `${API_URL}/wishlist/toggle`,
+                { productId: targetProductId },
+                { withCredentials: true }
+            );
+
+            if (!response.data?.success) {
+                throw new Error(
+                    response.data?.message || "Unable to update wishlist."
+                );
+            }
+
+            const isWishlisted = Boolean(response.data?.data?.isWishlisted);
+
+            setWishlistIds((previous) => {
+                const next = new Set(previous);
+                if (isWishlisted) next.add(targetProductId);
+                else next.delete(targetProductId);
+                return next;
+            });
+
+            window.dispatchEvent(new Event("wishlist-updated"));
+        } catch (err) {
+            if (axios.isAxiosError(err) && err.response?.status === 401) {
+                sessionStorage.setItem("a7_pending_wishlist", targetProductId);
+                setLoginOpen(true);
+                return;
+            }
+
+            setFeedback(
+                axios.isAxiosError(err)
+                    ? err.response?.data?.message || err.message
+                    : err instanceof Error
+                        ? err.message
+                        : "Unable to update wishlist."
+            );
+        } finally {
+            setWishlistBusy((previous) => {
+                const next = new Set(previous);
+                next.delete(targetProductId);
+                return next;
+            });
+        }
+    };
 
     const images = useMemo(
         () => (product ? getProductImages(product) : []),
@@ -373,28 +461,32 @@ const Product = () => {
     const handleLoginSuccess = async () => {
         setLoginOpen(false);
 
-        const saved = sessionStorage.getItem("a7_pending_cart");
+        const pendingWishlistId = sessionStorage.getItem("a7_pending_wishlist");
+        const savedCart = sessionStorage.getItem("a7_pending_cart");
 
-        if (!saved) {
-            window.dispatchEvent(new Event("cart-updated"));
-            return;
+        if (pendingWishlistId) {
+            sessionStorage.removeItem("a7_pending_wishlist");
+            await handleWishlistToggle(pendingWishlistId);
         }
 
-        try {
-            const pending = JSON.parse(saved) as IPendingCartAction;
+        if (savedCart) {
+            try {
+                const pending = JSON.parse(savedCart) as IPendingCartAction;
+                sessionStorage.removeItem("a7_pending_cart");
 
-            if (pending.returnTo) {
-                navigate(pending.returnTo, { replace: true });
+                if (pending.returnTo) {
+                    navigate(pending.returnTo, { replace: true });
+                }
+
+                await handleAddToCart(pending, false);
+            } catch {
+                sessionStorage.removeItem("a7_pending_cart");
+                setFeedback("Unable to restore your cart action.");
             }
-
-            await handleAddToCart(
-                pending,
-                false
-            );
-        } catch {
-            sessionStorage.removeItem("a7_pending_cart");
-            setFeedback("Unable to restore your cart action.");
         }
+
+        window.dispatchEvent(new Event("cart-updated"));
+        window.dispatchEvent(new Event("wishlist-updated"));
     };
 
     const changeQuantity = (amount: number) => {
@@ -525,17 +617,23 @@ const Product = () => {
 
                                 <button
                                     type="button"
-                                    onClick={() => setWishlist((value) => !value)}
-                                    aria-label="Toggle wishlist"
-                                    className={`absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-sm transition ${
-                                        wishlist
+                                    onClick={() => void handleWishlistToggle(product._id)}
+                                    disabled={wishlistBusy.has(product._id)}
+                                    aria-label={
+                                        wishlistIds.has(product._id)
+                                            ? "Remove from wishlist"
+                                            : "Add to wishlist"
+                                    }
+                                    aria-pressed={wishlistIds.has(product._id)}
+                                    className={`absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-sm transition hover:scale-105 disabled:cursor-wait disabled:opacity-60 ${
+                                        wishlistIds.has(product._id)
                                             ? "text-red-500"
                                             : "text-neutral-700"
                                     }`}
                                 >
                                     <FiHeart
                                         size={18}
-                                        fill={wishlist ? "currentColor" : "none"}
+                                        fill={wishlistIds.has(product._id) ? "currentColor" : "none"}
                                     />
                                 </button>
 
@@ -931,12 +1029,16 @@ const Product = () => {
                                 );
 
                                 return (
-                                    <Link
-                                        to={`/product/${item.slug || item._id}`}
+                                    <article
                                         key={item._id}
                                         className="group min-w-0"
                                     >
                                         <div className="relative aspect-[3/4] overflow-hidden bg-[#F1F0EC]">
+                                            <Link
+                                                to={`/product/${item.slug || item._id}`}
+                                                aria-label={`View ${item.name}`}
+                                                className="absolute inset-0 z-0"
+                                            >
                                             {image ? (
                                                 <img
                                                     src={image}
@@ -949,6 +1051,29 @@ const Product = () => {
                                                     A7 FASHION
                                                 </div>
                                             )}
+                                            </Link>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleWishlistToggle(item._id)}
+                                                disabled={wishlistBusy.has(item._id)}
+                                                aria-label={
+                                                    wishlistIds.has(item._id)
+                                                        ? `Remove ${item.name} from wishlist`
+                                                        : `Add ${item.name} to wishlist`
+                                                }
+                                                aria-pressed={wishlistIds.has(item._id)}
+                                                className={`absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white shadow-sm transition hover:scale-105 disabled:cursor-wait disabled:opacity-60 ${
+                                                    wishlistIds.has(item._id)
+                                                        ? "text-red-500"
+                                                        : "text-neutral-700"
+                                                }`}
+                                            >
+                                                <FiHeart
+                                                    size={16}
+                                                    fill={wishlistIds.has(item._id) ? "currentColor" : "none"}
+                                                />
+                                            </button>
 
                                             {itemDiscount > 0 && (
                                                 <span className="absolute left-3 top-3 bg-white px-2 py-1.5 text-[8px] font-semibold">
@@ -961,13 +1086,18 @@ const Product = () => {
                                             </span>
                                         </div>
 
-                                        <p className="mt-4 text-[9px] font-semibold tracking-[0.18em] text-neutral-400">
-                                            {getCategoryName(item.category).toUpperCase()}
-                                        </p>
+                                        <Link
+                                            to={`/product/${item.slug || item._id}`}
+                                            className="block"
+                                        >
+                                            <p className="mt-4 text-[9px] font-semibold tracking-[0.18em] text-neutral-400">
+                                                {getCategoryName(item.category).toUpperCase()}
+                                            </p>
 
-                                        <h3 className="mt-2 truncate text-xs font-medium sm:text-sm">
-                                            {item.name}
-                                        </h3>
+                                            <h3 className="mt-2 truncate text-xs font-medium transition group-hover:underline sm:text-sm">
+                                                {item.name}
+                                            </h3>
+                                        </Link>
 
                                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                                             <span className="font-semibold">
@@ -981,7 +1111,7 @@ const Product = () => {
                                                     </span>
                                                 )}
                                         </div>
-                                    </Link>
+                                    </article>
                                 );
                             })}
                         </div>

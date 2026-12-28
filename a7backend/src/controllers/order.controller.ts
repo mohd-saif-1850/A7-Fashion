@@ -1367,10 +1367,10 @@ export const sendOrderConfirmationOtp = async (
             throw new apiError(404, "Order not found");
         }
 
-        if (order.orderStatus !== "PENDING") {
+        if (order.orderStatus !== "SHIPPED") {
             throw new apiError(
                 400,
-                "Only pending orders can receive a confirmation OTP"
+                "Delivery OTP can only be sent for shipped orders"
             );
         }
 
@@ -1400,7 +1400,7 @@ export const sendOrderConfirmationOtp = async (
         if (!cooldown) {
             throw new apiError(
                 429,
-                "Please wait before sending another confirmation OTP"
+                "Please wait before sending another delivery OTP"
             );
         }
 
@@ -1429,7 +1429,7 @@ export const sendOrderConfirmationOtp = async (
 
         const emailResult = await sendEmail({
             email: customer.email,
-            subject: "Confirm Your A7 FASHION Order",
+            subject: "Your A7 FASHION Delivery Verification OTP",
             layout,
         });
 
@@ -1438,13 +1438,13 @@ export const sendOrderConfirmationOtp = async (
 
             throw new apiError(
                 502,
-                emailResult.error || "Could not send confirmation email"
+                emailResult.error || "Could not send delivery OTP"
             );
         }
 
         return res.status(200).json({
             success: true,
-            message: "Order confirmation OTP sent successfully",
+            message: "Delivery OTP sent successfully",
             data: {
                 orderId: order._id,
                 expiresIn: OTP_EXPIRY,
@@ -1459,11 +1459,11 @@ export const sendOrderConfirmationOtp = async (
             });
         }
 
-        console.error("Send Order Confirmation OTP Error:", error);
+        console.error("Send Delivery OTP Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Something went wrong while sending the confirmation OTP",
+            message: "Something went wrong while sending the delivery OTP",
         });
     }
 };
@@ -1476,6 +1476,7 @@ export const verifyOrderConfirmationOtp = async (
         requireStaff(req);
 
         const orderId = getValidOrderId(req.params.orderId);
+
         const otp = typeof req.body.otp === "string"
             ? req.body.otp.trim()
             : "";
@@ -1490,8 +1491,11 @@ export const verifyOrderConfirmationOtp = async (
             throw new apiError(404, "Order not found");
         }
 
-        if (order.orderStatus !== "PENDING") {
-            throw new apiError(400, "This order is not awaiting confirmation");
+        if (order.orderStatus !== "SHIPPED") {
+            throw new apiError(
+                400,
+                "Delivery OTP can only be verified for shipped orders"
+            );
         }
 
         const keys = getOtpKeys(orderId);
@@ -1500,7 +1504,7 @@ export const verifyOrderConfirmationOtp = async (
         if (!storedHash) {
             throw new apiError(
                 400,
-                "OTP has expired or was not generated. Please send a new OTP."
+                "Delivery OTP has expired or was not generated. Please send a new OTP."
             );
         }
 
@@ -1515,7 +1519,7 @@ export const verifyOrderConfirmationOtp = async (
 
             throw new apiError(
                 429,
-                "Too many incorrect attempts. Please generate a new OTP."
+                "Too many incorrect attempts. Please generate a new delivery OTP."
             );
         }
 
@@ -1529,11 +1533,11 @@ export const verifyOrderConfirmationOtp = async (
         const updatedOrder = await Order.findOneAndUpdate(
             {
                 _id: orderId,
-                orderStatus: "PENDING",
+                orderStatus: "SHIPPED",
             },
             {
                 $set: {
-                    orderStatus: "CONFIRMED",
+                    orderStatus: "DELIVERED",
                 },
             },
             {
@@ -1552,7 +1556,7 @@ export const verifyOrderConfirmationOtp = async (
 
         return res.status(200).json({
             success: true,
-            message: "Order confirmed successfully",
+            message: "Order delivered successfully",
             data: updatedOrder,
         });
     } catch (error) {
@@ -1563,11 +1567,11 @@ export const verifyOrderConfirmationOtp = async (
             });
         }
 
-        console.error("Verify Order Confirmation OTP Error:", error);
+        console.error("Verify Delivery OTP Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Something went wrong while verifying the order OTP",
+            message: "Something went wrong while verifying the delivery OTP",
         });
     }
 };

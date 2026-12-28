@@ -17,6 +17,9 @@ import {
     FiMail,
     FiPhone,
     FiShield,
+    FiCheckCircle,
+    FiAlertCircle,
+    FiAlertTriangle,
 } from "react-icons/fi";
 
 const API_URL = import.meta.env.VITE_PUBLIC_BACKEND?.replace(/\/+$/, "");
@@ -106,7 +109,6 @@ const PAYMENT_STATUSES = ["ALL", "PENDING", "PAID", "FAILED", "REFUNDED"];
 const NEXT_STATUSES: OrderStatus[] = [
     "PROCESSING",
     "SHIPPED",
-    "DELIVERED",
     "COMPLETED",
     "RETURNED",
 ];
@@ -153,8 +155,9 @@ const getCustomer = (user: IUser | string) =>
 const canCancel = (status: OrderStatus) =>
     ["PENDING", "CONFIRMED", "PROCESSING"].includes(status);
 
-const canSendOTP = (order: IOrder) =>
-    order.orderStatus === "PENDING";
+const canSendDeliveryOTP = (order: IOrder) =>
+    order.orderStatus === "SHIPPED";
+
 
 const canUpdateStatus = (order: IOrder) =>
     !["PENDING", "CANCELLED", "RETURNED"].includes(order.orderStatus);
@@ -190,6 +193,32 @@ export default function AdminOrders() {
     const [cancelReason, setCancelReason] = useState("");
     const [showCancelForm, setShowCancelForm] = useState(false);
     const [cancelling, setCancelling] = useState(false);
+    const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
+    const [confirmDialog, setConfirmDialog] = useState<{
+        title: string;
+        description: string;
+        confirmLabel: string;
+        tone: "dark" | "danger";
+        action: () => void | Promise<void>;
+    } | null>(null);
+
+    const notify = (type: "success" | "error" | "info", message: string) => {
+        setToast({ type, message });
+    };
+
+    useEffect(() => {
+        if (!toast) return;
+        const timeout = window.setTimeout(() => setToast(null), 4200);
+        return () => window.clearTimeout(timeout);
+    }, [toast]);
+
+    const requestConfirmation = (
+        title: string,
+        description: string,
+        action: () => void | Promise<void>,
+        confirmLabel = "Continue",
+        tone: "dark" | "danger" = "dark"
+    ) => setConfirmDialog({ title, description, action, confirmLabel, tone });
 
     const fetchOrders = useCallback(async (refresh = false) => {
         try {
@@ -217,13 +246,6 @@ export default function AdminOrders() {
             setOrders(result.data || []);
             setPagination(result.pagination);
 
-            if (selectedOrder) {
-                const updated = (result.data || []).find(
-                    (order: IOrder) => order._id === selectedOrder._id
-                );
-
-                if (updated) setSelectedOrder(updated);
-            }
         } catch (err: any) {
             setError(
                 err.response?.data?.message ||
@@ -240,6 +262,20 @@ export default function AdminOrders() {
         return () => clearTimeout(timeout);
     }, [fetchOrders]);
 
+    const refreshOrderDetails = async (orderId: string) => {
+        const response = await axios.get(
+            `${API_URL}/orders/admin/${orderId}`,
+            { withCredentials: true }
+        );
+
+        const populatedOrder = response.data.data as IOrder;
+        setSelectedOrder(populatedOrder);
+        setOrders((current) =>
+            current.map((order) => order._id === orderId ? populatedOrder : order)
+        );
+        return populatedOrder;
+    };
+
     const openOrder = async (order: IOrder) => {
         try {
             setSelectedOrder(order);
@@ -255,14 +291,11 @@ export default function AdminOrders() {
 
             setSelectedOrder(response.data.data);
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "Could not load order details."
-            );
+            notify("error", err.response?.data?.message || "Could not load order details.");
         }
     };
 
-    const sendConfirmationOtp = async () => {
+    const sendDeliveryOtp = async () => {
         if (!selectedOrder) return;
 
         try {
@@ -275,45 +308,38 @@ export default function AdminOrders() {
             );
 
             setOtpSent(true);
-            alert("Confirmation OTP sent to the customer's verified email.");
+            notify("success", "Delivery OTP sent to the customer’s verified email.");
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "Could not send confirmation OTP."
-            );
+            notify("error", err.response?.data?.message || "Could not send delivery OTP.");
         } finally {
             setSendingOtp(false);
         }
     };
 
-    const verifyConfirmationOtp = async () => {
+    const verifyDeliveryOtp = async () => {
         if (!selectedOrder) return;
 
         if (!/^\d{6}$/.test(otp)) {
-            alert("Enter a valid 6-digit OTP.");
+            notify("error", "Enter a valid 6-digit OTP.");
             return;
         }
 
         try {
             setVerifyingOtp(true);
 
-            const response = await axios.post(
+            await axios.post(
                 `${API_URL}/orders/admin/${selectedOrder._id}/verify-confirmation-otp`,
                 { otp },
                 { withCredentials: true }
             );
 
-            setSelectedOrder(response.data.data);
             setOtp("");
             setOtpSent(false);
-
             await fetchOrders(true);
-            alert("Order confirmed successfully.");
+            await refreshOrderDetails(selectedOrder._id);
+            notify("success", "Delivery verified. Order marked as delivered.");
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "OTP verification failed."
-            );
+            notify("error", err.response?.data?.message || "Delivery OTP verification failed.");
         } finally {
             setVerifyingOtp(false);
         }
@@ -322,39 +348,34 @@ export default function AdminOrders() {
     const updateOrderStatus = async (status: OrderStatus) => {
         if (!selectedOrder) return;
 
+        if (status === "DELIVERED") {
+            notify("error", "Use delivery OTP verification to mark this order as delivered.");
+            return;
+        }
+
         if (
             status === "COMPLETED" &&
             selectedOrder.paymentMethod === "COD" &&
             selectedOrder.paymentStatus !== "PAID"
         ) {
-            alert("Mark the COD payment as paid before completing this order.");
+            notify("error", "Mark the COD payment as paid before completing this order.");
             return;
         }
-
-        const confirmed = window.confirm(
-            status === "COMPLETED"
-                ? "Complete this order? Your backend will automatically process customer rewards."
-                : `Update order status to ${status}?`
-        );
-
-        if (!confirmed) return;
 
         try {
             setUpdating(true);
 
-            const response = await axios.patch(
+            await axios.patch(
                 `${API_URL}/orders/admin/${selectedOrder._id}/status`,
                 { orderStatus: status },
                 { withCredentials: true }
             );
 
-            setSelectedOrder(response.data.data);
             await fetchOrders(true);
+            await refreshOrderDetails(selectedOrder._id);
+            notify("success", "Order status updated successfully.");
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "Could not update order status."
-            );
+            notify("error", err.response?.data?.message || "Could not update order status.");
         } finally {
             setUpdating(false);
         }
@@ -366,19 +387,17 @@ export default function AdminOrders() {
         try {
             setUpdating(true);
 
-            const response = await axios.patch(
+            await axios.patch(
                 `${API_URL}/orders/admin/${selectedOrder._id}/payment-status`,
                 { paymentStatus: status },
                 { withCredentials: true }
             );
 
-            setSelectedOrder(response.data.data);
             await fetchOrders(true);
+            await refreshOrderDetails(selectedOrder._id);
+            notify("success", "Payment status updated successfully.");
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "Could not update payment status."
-            );
+            notify("error", err.response?.data?.message || "Could not update payment status.");
         } finally {
             setUpdating(false);
         }
@@ -388,11 +407,7 @@ export default function AdminOrders() {
         if (!selectedOrder) return;
 
         if (cancelReason.trim().length < 5 || cancelReason.trim().length > 500) {
-            alert("Cancellation reason must be between 5 and 500 characters.");
-            return;
-        }
-
-        if (!window.confirm("Are you sure you want to cancel this order?")) {
+            notify("error", "Cancellation reason must be between 5 and 500 characters.");
             return;
         }
 
@@ -405,22 +420,20 @@ export default function AdminOrders() {
                 { withCredentials: true }
             );
 
-            setSelectedOrder(response.data.data);
             setShowCancelForm(false);
             setCancelReason("");
 
             await fetchOrders(true);
+            await refreshOrderDetails(selectedOrder._id);
 
-            alert(
+            notify(
+                response.data.emailSent ? "success" : "info",
                 response.data.emailSent
                     ? "Order cancelled and customer notified."
-                    : "Order cancelled. Customer email could not be sent."
+                    : "Order cancelled, but the customer email could not be sent."
             );
         } catch (err: any) {
-            alert(
-                err.response?.data?.message ||
-                    "Could not cancel this order."
-            );
+            notify("error", err.response?.data?.message || "Could not cancel this order.");
         } finally {
             setCancelling(false);
         }
@@ -453,7 +466,7 @@ export default function AdminOrders() {
                             Order Management
                         </h1>
                         <p className="mt-1 text-sm text-gray-500">
-                            Manage orders, confirmations, payments and fulfilment.
+                            Manage orders, delivery verification, payments and fulfilment.
                         </p>
                     </div>
 
@@ -475,7 +488,7 @@ export default function AdminOrders() {
                         icon={<FiPackage />}
                     />
                     <StatCard
-                        title="Awaiting confirmation"
+                        title="Awaiting processing"
                         value={pendingCount}
                         icon={<FiClock />}
                     />
@@ -830,24 +843,30 @@ export default function AdminOrders() {
                                 </div>
                             </section>
 
-                            {/* Confirmation OTP */}
-                            {canSendOTP(selectedOrder) && (
-                                <section className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
-                                    <SectionTitle icon={<FiShield />}>
-                                        Customer order confirmation
-                                    </SectionTitle>
+                            {/* Delivery OTP */}
+                            {canSendDeliveryOTP(selectedOrder) && (
+                                <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5">
+                                    <div className="mb-3 flex items-center gap-3">
+                                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                                            <FiShield size={20} />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-sm font-semibold text-gray-900">Delivery verification</h3>
+                                            <p className="mt-0.5 text-xs text-emerald-800">Required before marking this order as delivered</p>
+                                        </div>
+                                    </div>
 
-                                    <p className="mb-4 text-xs leading-5 text-gray-500">
-                                        Send a confirmation OTP to the customer's verified email. The order will only be confirmed after the OTP is verified.
+                                    <p className="mb-4 text-xs leading-5 text-gray-600">
+                                        Send a 6-digit OTP to the customer’s verified email. Ask the customer for this code and verify it here. The order must remain SHIPPED until verification succeeds.
                                     </p>
 
                                     {!otpSent ? (
                                         <button
-                                            onClick={sendConfirmationOtp}
+                                            onClick={sendDeliveryOtp}
                                             disabled={sendingOtp}
                                             className="w-full rounded-xl bg-black px-4 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-50"
                                         >
-                                            {sendingOtp ? "Sending OTP..." : "Send confirmation OTP"}
+                                            {sendingOtp ? "Sending OTP..." : "Send delivery OTP"}
                                         </button>
                                     ) : (
                                         <div className="space-y-3">
@@ -861,15 +880,15 @@ export default function AdminOrders() {
                                             />
 
                                             <button
-                                                onClick={verifyConfirmationOtp}
+                                                onClick={verifyDeliveryOtp}
                                                 disabled={verifyingOtp || otp.length !== 6}
                                                 className="w-full rounded-xl bg-black px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
                                             >
-                                                {verifyingOtp ? "Verifying..." : "Verify OTP and confirm order"}
+                                                {verifyingOtp ? "Verifying..." : "Verify OTP and mark delivered"}
                                             </button>
 
                                             <button
-                                                onClick={sendConfirmationOtp}
+                                                onClick={sendDeliveryOtp}
                                                 disabled={sendingOtp}
                                                 className="w-full py-2 text-xs font-medium text-gray-500 underline disabled:opacity-50"
                                             >
@@ -888,15 +907,22 @@ export default function AdminOrders() {
                                     </SectionTitle>
 
                                     <p className="mb-3 text-xs text-gray-400">
-                                        Choose the next status for this order.
+                                        Update the fulfilment status. DELIVERED is controlled exclusively by delivery OTP verification.
                                     </p>
-
                                     <select
                                         value=""
                                         disabled={updating}
                                         onChange={(e) => {
                                             if (e.target.value) {
-                                                updateOrderStatus(e.target.value as OrderStatus);
+                                                const nextStatus = e.target.value as OrderStatus;
+                                                requestConfirmation(
+                                                    nextStatus === "COMPLETED" ? "Complete this order?" : `Update order to ${nextStatus}?`,
+                                                    nextStatus === "COMPLETED"
+                                                        ? "The backend will process eligible customer rewards after completion."
+                                                        : "This change will be saved to the order immediately.",
+                                                    () => updateOrderStatus(nextStatus),
+                                                    nextStatus === "COMPLETED" ? "Complete order" : "Update status"
+                                                );
                                             }
                                         }}
                                         className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-black disabled:opacity-50"
@@ -905,19 +931,16 @@ export default function AdminOrders() {
                                             Current: {selectedOrder.orderStatus} — Select next status
                                         </option>
                                         {NEXT_STATUSES
-                                            .filter((status) => status !== selectedOrder.orderStatus)
+                                            .filter((status) =>
+                                                status !== selectedOrder.orderStatus &&
+                                                (status !== "COMPLETED" || selectedOrder.orderStatus === "DELIVERED")
+                                            )
                                             .map((status) => (
                                                 <option key={status} value={status}>
                                                     {status}
                                                 </option>
                                             ))}
                                     </select>
-
-                                    {selectedOrder.orderStatus === "SHIPPED" && (
-                                        <p className="mt-2 text-xs text-gray-400">
-                                            Mark as delivered when the customer receives the order.
-                                        </p>
-                                    )}
 
                                     {selectedOrder.orderStatus === "DELIVERED" && (
                                         <p className="mt-2 text-xs text-gray-400">
@@ -991,7 +1014,13 @@ export default function AdminOrders() {
 
                                             <div className="flex flex-col gap-2 sm:flex-row">
                                                 <button
-                                                    onClick={cancelOrder}
+                                                    onClick={() => requestConfirmation(
+                                                        "Cancel this order?",
+                                                        "This will cancel the order, restore available stock and release coupon usage. The customer will be notified by email when possible.",
+                                                        cancelOrder,
+                                                        "Cancel order",
+                                                        "danger"
+                                                    )}
                                                     disabled={cancelling || cancelReason.trim().length < 5}
                                                     className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
                                                 >
@@ -1018,6 +1047,51 @@ export default function AdminOrders() {
                                     This order is {selectedOrder.orderStatus.toLowerCase()} and can no longer be modified.
                                 </div>
                             )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {toast && (
+                <div className="fixed right-4 top-4 z-[80] w-[min(420px,calc(100vw-2rem))] animate-[fadeIn_.2s_ease-out]">
+                    <div className={`flex items-start gap-3 rounded-2xl border bg-white p-4 shadow-2xl ${
+                        toast.type === "success" ? "border-emerald-200" :
+                        toast.type === "error" ? "border-red-200" : "border-gray-200"
+                    }`}>
+                        <span className={`mt-0.5 text-lg ${
+                            toast.type === "success" ? "text-emerald-600" :
+                            toast.type === "error" ? "text-red-600" : "text-gray-500"
+                        }`}>
+                            {toast.type === "success" ? <FiCheckCircle /> : <FiAlertCircle />}
+                        </span>
+                        <p className="flex-1 text-sm font-medium leading-6 text-gray-800">{toast.message}</p>
+                        <button onClick={() => setToast(null)} className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700">
+                            <FiX />
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {confirmDialog && (
+                <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" onClick={() => setConfirmDialog(null)}>
+                    <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+                        <div className={`mb-4 flex h-12 w-12 items-center justify-center rounded-2xl ${confirmDialog.tone === "danger" ? "bg-red-50 text-red-600" : "bg-gray-100 text-gray-800"}`}>
+                            {confirmDialog.tone === "danger" ? <FiAlertTriangle size={21} /> : <FiShield size={21} />}
+                        </div>
+                        <h3 className="text-lg font-semibold tracking-tight text-gray-900">{confirmDialog.title}</h3>
+                        <p className="mt-2 text-sm leading-6 text-gray-500">{confirmDialog.description}</p>
+                        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <button onClick={() => setConfirmDialog(null)} className="rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-600 transition hover:bg-gray-50">Go back</button>
+                            <button
+                                onClick={async () => {
+                                    const action = confirmDialog.action;
+                                    setConfirmDialog(null);
+                                    await action();
+                                }}
+                                className={`rounded-xl px-4 py-3 text-sm font-semibold text-white transition ${confirmDialog.tone === "danger" ? "bg-red-600 hover:bg-red-700" : "bg-black hover:bg-gray-800"}`}
+                            >
+                                {confirmDialog.confirmLabel}
+                            </button>
                         </div>
                     </div>
                 </div>

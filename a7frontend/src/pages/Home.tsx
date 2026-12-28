@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import {
-    FiArrowLeft,
-    FiArrowRight,
-    FiArrowUpRight,
-} from "react-icons/fi";
+    ArrowLeft,
+    ArrowRight,
+    ArrowUpRight,
+    Heart,
+    ShoppingBag,
+    Ruler,
+    CreditCard,
+    PackageCheck,
+    Truck,
+} from "lucide-react";
+import { FaInstagram } from "react-icons/fa";
+import LoginModal from "../components/LoginModal";
 
 const API_URL = import.meta.env.VITE_PUBLIC_BACKEND?.replace(/\/+$/, "");
 
@@ -12,8 +21,8 @@ interface ICategory {
     _id: string;
     name: string;
     slug: string;
-    sizes: string[];
-    isActive: boolean;
+    sizes?: string[];
+    isActive?: boolean;
 }
 
 interface IProductMedia {
@@ -33,8 +42,9 @@ interface IProduct {
     originalPrice?: number;
     description?: string;
     category: ICategory | string;
-    media: IProductMedia[];
-    isActive: boolean;
+    media?: IProductMedia[];
+    images?: string[];
+    isActive?: boolean;
     isFeatured?: boolean;
     priority?: number;
     createdAt?: string;
@@ -42,87 +52,85 @@ interface IProduct {
 
 interface ProductResponse {
     success: boolean;
-    products: IProduct[];
+    products?: IProduct[];
+    data?: { products?: IProduct[] };
     message?: string;
 }
 
 interface CategoryResponse {
-    success: boolean;
-    categories: ICategory[];
-    message?: string;
+    success?: boolean;
+    categories?: ICategory[];
+    data?: { categories?: ICategory[] };
 }
 
-const getImage = (product?: IProduct) => {
-    const media = product?.media?.find(
+const imageOf = (product?: IProduct) => {
+    if (!product) return "";
+    const media = product.media?.find(
         (item) =>
             item.resourceType !== "video" &&
             (item.url || item.secure_url || item.secureUrl)
     );
-
-    return media?.url || media?.secure_url || media?.secureUrl || "";
-};
-
-const getCategoryName = (category: IProduct["category"]) => {
-    if (typeof category === "object" && category !== null) {
-        return category.name || "Collection";
-    }
-
-    return "Collection";
-};
-
-const getCategorySlug = (category: IProduct["category"]) => {
-    if (typeof category === "object" && category !== null) {
-        return category.slug || "";
-    }
-
-    return "";
-};
-
-const getCategoryId = (category: IProduct["category"]) => {
-    if (typeof category === "object" && category !== null) {
-        return category._id;
-    }
-
-    return category;
-};
-
-const formatPrice = (price: number) =>
-    new Intl.NumberFormat("en-IN", {
-        maximumFractionDigits: 0,
-    }).format(price);
-
-const getDiscount = (product: IProduct) => {
-    if (!product.originalPrice || product.originalPrice <= product.price) {
-        return 0;
-    }
-
-    return Math.round(
-        ((product.originalPrice - product.price) / product.originalPrice) * 100
+    return (
+        media?.url ||
+        media?.secure_url ||
+        media?.secureUrl ||
+        product.images?.[0] ||
+        ""
     );
 };
 
+const categoryName = (category: IProduct["category"]) =>
+    typeof category === "object" && category !== null
+        ? category.name || "A7 Collection"
+        : "A7 Collection";
+
+const categorySlug = (category: IProduct["category"]) =>
+    typeof category === "object" && category !== null ? category.slug || "" : "";
+
+const categoryId = (category: IProduct["category"]) =>
+    typeof category === "object" && category !== null ? category._id : category;
+
+const money = (value: number) =>
+    new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(value);
+
+const discountOf = (product: IProduct) =>
+    product.originalPrice && product.originalPrice > product.price
+        ? Math.round(
+              ((product.originalPrice - product.price) / product.originalPrice) *
+                  100
+          )
+        : 0;
+
+const reveal = {
+    hidden: { opacity: 0, y: 24 },
+    visible: { opacity: 1, y: 0 },
+};
+
 const Home = () => {
+    const reduceMotion = useReducedMotion();
     const [products, setProducts] = useState<IProduct[]>([]);
     const [categories, setCategories] = useState<ICategory[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [activeSlide, setActiveSlide] = useState(0);
+    const [slide, setSlide] = useState(0);
+    const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+    const [wishlistBusy, setWishlistBusy] = useState<string[]>([]);
+    const [wishlistMessage, setWishlistMessage] = useState("");
+    const [loginOpen, setLoginOpen] = useState(false);
+    const [pendingWishlistId, setPendingWishlistId] = useState("");
 
     useEffect(() => {
         const controller = new AbortController();
 
-        const fetchHomeData = async () => {
+        const load = async () => {
             if (!API_URL) {
-                setError("Backend URL is not configured.");
+                setError("Backend URL is not configured. Check VITE_PUBLIC_BACKEND.");
                 setLoading(false);
                 return;
             }
 
             try {
-                setLoading(true);
-                setError("");
-
-                const [productResponse, categoryResponse] = await Promise.all([
+                const [productRes, categoryRes] = await Promise.all([
                     fetch(
                         `${API_URL}/products/get-all-product?page=1&limit=100`,
                         { signal: controller.signal }
@@ -132,392 +140,461 @@ const Home = () => {
                     }),
                 ]);
 
-                if (!productResponse.ok || !categoryResponse.ok) {
-                    throw new Error("Unable to load homepage data.");
+                if (!productRes.ok) throw new Error("Could not load products.");
+                const productJson: ProductResponse = await productRes.json();
+                const categoryJson: CategoryResponse = categoryRes.ok
+                    ? await categoryRes.json()
+                    : {};
+
+                if (productJson.success === false) {
+                    throw new Error(productJson.message || "Could not load products.");
                 }
 
-                const productData: ProductResponse =
-                    await productResponse.json();
+                const productList =
+                    productJson.products || productJson.data?.products || [];
+                const categoryList =
+                    categoryJson.categories ||
+                    categoryJson.data?.categories ||
+                    [];
 
-                const categoryData: CategoryResponse =
-                    await categoryResponse.json();
-
-                if (!productData.success) {
-                    throw new Error(
-                        productData.message || "Unable to load products."
-                    );
-                }
-
-                setProducts(
-                    (productData.products || []).filter(
-                        (product) => product.isActive !== false
-                    )
-                );
-
-                setCategories(
-                    (categoryData.categories || []).filter(
-                        (category) => category.isActive !== false
-                    )
-                );
+                setProducts(productList.filter((item) => item.isActive !== false));
+                setCategories(categoryList.filter((item) => item.isActive !== false));
             } catch (err) {
                 if (err instanceof Error && err.name === "AbortError") return;
-
                 setError(
-                    err instanceof Error
-                        ? err.message
-                        : "Something went wrong while loading the homepage."
+                    err instanceof Error ? err.message : "Something went wrong."
                 );
             } finally {
-                if (!controller.signal.aborted) {
-                    setLoading(false);
-                }
+                if (!controller.signal.aborted) setLoading(false);
             }
         };
 
-        void fetchHomeData();
-
+        void load();
         return () => controller.abort();
     }, []);
 
-    const carouselProducts = useMemo(() => {
+    useEffect(() => {
+        const controller = new AbortController();
+
+        const loadWishlist = async () => {
+            if (!API_URL) return;
+            try {
+                const response = await fetch(`${API_URL}/wishlist/`, {
+                    credentials: "include",
+                    signal: controller.signal,
+                });
+                if (!response.ok) return;
+                const result = await response.json();
+                const items =
+                    result?.data?.items ||
+                    result?.items ||
+                    result?.data?.wishlist ||
+                    [];
+                setWishlistIds(
+                    items
+                        .map((item: any) =>
+                            typeof item === "string"
+                                ? item
+                                : item?.productId || item?._id
+                        )
+                        .filter(
+                            (id: unknown): id is string => typeof id === "string"
+                        )
+                );
+            } catch {
+                if (!controller.signal.aborted) setWishlistIds([]);
+            }
+        };
+
+        void loadWishlist();
+        return () => controller.abort();
+    }, []);
+
+    const toggleWishlist = async (productId: string) => {
+        if (!API_URL || wishlistBusy.includes(productId)) return;
+
+        setWishlistMessage("");
+        setWishlistBusy((current) => [...current, productId]);
+
+        try {
+            const response = await fetch(`${API_URL}/wishlist/toggle`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ productId }),
+            });
+            const result = await response.json().catch(() => ({}));
+
+            if (response.status === 401) {
+                setPendingWishlistId(productId);
+                setLoginOpen(true);
+                return;
+            }
+            if (!response.ok || result?.success === false) {
+                throw new Error(result?.message || "Could not update your wishlist.");
+            }
+
+            const nextState =
+                result?.data?.isWishlisted ??
+                result?.isWishlisted ??
+                !wishlistIds.includes(productId);
+
+            setWishlistIds((current) =>
+                nextState
+                    ? current.includes(productId)
+                        ? current
+                        : [...current, productId]
+                    : current.filter((id) => id !== productId)
+            );
+            window.dispatchEvent(new Event("wishlist-updated"));
+        } catch (err) {
+            setWishlistMessage(
+                err instanceof Error ? err.message : "Could not update your wishlist."
+            );
+        } finally {
+            setWishlistBusy((current) =>
+                current.filter((id) => id !== productId)
+            );
+        }
+    };
+
+    const handleLoginSuccess = async () => {
+        setLoginOpen(false);
+        const productId = pendingWishlistId;
+        setPendingWishlistId("");
+        if (productId) await toggleWishlist(productId);
+    };
+
+    const heroProducts = useMemo(() => {
         const sorted = [...products].sort((a, b) => {
-            const priorityDifference =
-                (b.priority || 0) - (a.priority || 0);
-
-            if (priorityDifference !== 0) return priorityDifference;
-
+            const priority = (b.priority || 0) - (a.priority || 0);
+            if (priority) return priority;
             return (
                 new Date(b.createdAt || 0).getTime() -
                 new Date(a.createdAt || 0).getTime()
             );
         });
-
-        const featured = sorted.filter((product) => product.isFeatured);
-
-        return (featured.length ? featured : sorted)
-            .filter((product) => getImage(product))
-            .slice(0, 8);
+        const featured = sorted.filter(
+            (product) => product.isFeatured && imageOf(product)
+        );
+        return (featured.length ? featured : sorted.filter(imageOf)).slice(0, 7);
     }, [products]);
 
-    const featuredProducts = useMemo(() => {
+    const editProducts = useMemo(() => {
         const sorted = [...products].sort(
             (a, b) => (b.priority || 0) - (a.priority || 0)
         );
-
         const featured = sorted.filter((product) => product.isFeatured);
-
         return (featured.length ? featured : sorted).slice(0, 4);
     }, [products]);
 
-    const collections = useMemo(() => {
-        return categories.slice(0, 3).map((category) => {
-            const categoryProducts = products.filter(
-                (product) =>
-                    getCategorySlug(product.category) === category.slug ||
-                    getCategoryId(product.category) === category._id
-            );
+    const collectionTiles = useMemo(
+        () =>
+            categories.slice(0, 3).map((category) => {
+                const matching = products.filter(
+                    (product) =>
+                        categorySlug(product.category) === category.slug ||
+                        categoryId(product.category) === category._id
+                );
+                return {
+                    ...category,
+                    image: matching.map(imageOf).find(Boolean) || "",
+                    count: matching.length,
+                };
+            }),
+        [categories, products]
+    );
 
-            const image = categoryProducts
-                .map((product) => getImage(product))
-                .find(Boolean);
-
-            return {
-                ...category,
-                image: image || "",
-                productCount: categoryProducts.length,
-            };
-        });
-    }, [categories, products]);
-
-    useEffect(() => {
-        setActiveSlide(0);
-    }, [carouselProducts.length]);
+    useEffect(() => setSlide(0), [heroProducts.length]);
 
     useEffect(() => {
-        if (carouselProducts.length < 2) return;
-
-        const interval = window.setInterval(() => {
-            setActiveSlide(
-                (current) => (current + 1) % carouselProducts.length
-            );
-        }, 5500);
-
-        return () => window.clearInterval(interval);
-    }, [carouselProducts.length]);
-
-    const nextSlide = () => {
-        if (carouselProducts.length < 2) return;
-
-        setActiveSlide(
-            (current) => (current + 1) % carouselProducts.length
+        if (heroProducts.length < 2) return;
+        const timer = window.setInterval(
+            () => setSlide((current) => (current + 1) % heroProducts.length),
+            6000
         );
-    };
+        return () => window.clearInterval(timer);
+    }, [heroProducts.length]);
 
-    const previousSlide = () => {
-        if (carouselProducts.length < 2) return;
-
-        setActiveSlide(
-            (current) =>
-                (current - 1 + carouselProducts.length) %
-                carouselProducts.length
+    const current = heroProducts[slide];
+    const next = () =>
+        setSlide((value) => (value + 1) % Math.max(heroProducts.length, 1));
+    const previous = () =>
+        setSlide(
+            (value) =>
+                (value - 1 + Math.max(heroProducts.length, 1)) %
+                Math.max(heroProducts.length, 1)
         );
-    };
 
-    const currentProduct = carouselProducts[activeSlide];
-    const currentImage = getImage(currentProduct);
+    const steps = [
+        {
+            number: "01",
+            title: "Find your piece",
+            description: "Explore the edit and find something that feels like you.",
+            icon: ShoppingBag,
+            color: "bg-[#F6D6C9]",
+            ink: "text-[#873F2C]",
+            shape: "rounded-[2rem_2rem_2rem_0.4rem]",
+        },
+        {
+            number: "02",
+            title: "Get the right fit",
+            description: "Choose your size and make the piece yours.",
+            icon: Ruler,
+            color: "bg-[#DCE8C9]",
+            ink: "text-[#46603A]",
+            shape: "rounded-[2rem_0.4rem_2rem_2rem]",
+        },
+        {
+            number: "03",
+            title: "Checkout securely",
+            description: "Pay through a simple and protected checkout.",
+            icon: CreditCard,
+            color: "bg-[#D8E2F5]",
+            ink: "text-[#40577D]",
+            shape: "rounded-[0.4rem_2rem_2rem_2rem]",
+        },
+        {
+            number: "04",
+            title: "We prepare it",
+            description: "Your order is checked, packed and readied to go.",
+            icon: PackageCheck,
+            color: "bg-[#F2E4B9]",
+            ink: "text-[#80632A]",
+            shape: "rounded-[2rem_2rem_0.4rem_2rem]",
+        },
+        {
+            number: "05",
+            title: "At your doorstep",
+            description: "Track your order and get ready to wear it your way.",
+            icon: Truck,
+            color: "bg-[#E7D9ED]",
+            ink: "text-[#694A78]",
+            shape: "rounded-[2rem_0.4rem_2rem_2rem]",
+        },
+    ];
 
     return (
-        <main className="overflow-hidden bg-white text-[#1D1D1B]">
-            <section className="bg-[#F4F2ED] px-3 py-4 sm:px-6 sm:py-6 lg:px-10">
+        <main className="overflow-hidden bg-[#F9F8F5] text-[#22221F]">
+            <section className="px-4 pb-5 pt-4 sm:px-7 sm:pt-7 lg:px-10">
                 <div className="mx-auto max-w-[1600px]">
-                    <div className="relative overflow-hidden bg-[#E9E6DF]">
-                        {loading ? (
-                            <div className="grid min-h-[420px] animate-pulse lg:grid-cols-2">
-                                <div className="flex flex-col justify-center p-8 sm:p-14">
-                                    <div className="h-3 w-32 bg-neutral-300" />
-                                    <div className="mt-9 h-12 w-3/4 bg-neutral-300" />
-                                    <div className="mt-5 h-4 w-1/2 bg-neutral-300" />
-                                    <div className="mt-10 h-12 w-40 bg-neutral-300" />
-                                </div>
-                                <div className="min-h-[300px] bg-neutral-300" />
-                            </div>
-                        ) : currentProduct ? (
-                            <div className="grid min-h-[420px] lg:min-h-[500px] lg:grid-cols-[0.88fr_1.12fr]">
-                                <div className="order-2 flex flex-col justify-center px-6 pb-8 pt-7 sm:px-12 sm:pb-10 lg:order-1 lg:px-16 lg:py-12 xl:px-20">
-                                    <div className="mb-8 flex items-center gap-3">
-                                        <span className="h-px w-9 bg-[#8A857A]" />
-                                        <p className="text-[9px] font-semibold tracking-[0.28em] text-neutral-500 sm:text-[10px]">
-                                            A7 FASHION · THE SELECTION
-                                        </p>
+                    <div className="mb-5 flex items-center justify-between border-b border-[#DAD8D1] pb-3">
+                        <p className="text-[9px] font-semibold uppercase tracking-[0.24em] text-[#77766F]">
+                            A7 FASHION / NEW PERSPECTIVE
+                        </p>
+                        <p className="hidden text-[9px] uppercase tracking-[0.2em] text-[#77766F] sm:block">
+                            Contemporary essentials · India
+                        </p>
+                        <Link
+                            to="/shop"
+                            className="inline-flex items-center gap-2 text-[9px] font-bold uppercase tracking-[0.16em] hover:opacity-60"
+                        >
+                            Shop now <ArrowUpRight size={13} />
+                        </Link>
+                    </div>
+
+                    <div className="grid min-h-[590px] overflow-hidden bg-[#EAE8E1] lg:grid-cols-[0.78fr_1.22fr]">
+                        <div className="relative z-10 order-2 flex flex-col justify-between px-6 py-9 sm:px-12 sm:py-12 lg:order-1 lg:px-14 lg:py-14 xl:px-20">
+                            <div>
+                                <p className="flex items-center gap-3 text-[9px] font-bold uppercase tracking-[0.28em] text-[#77766F]">
+                                    <span className="h-px w-8 bg-[#8E8B82]" />
+                                    The A7 selection
+                                </p>
+                                {loading ? (
+                                    <div className="mt-12 space-y-5">
+                                        <div className="h-12 w-4/5 animate-pulse bg-[#D5D2C9]" />
+                                        <div className="h-12 w-3/5 animate-pulse bg-[#D5D2C9]" />
+                                        <div className="h-4 w-2/3 animate-pulse bg-[#D5D2C9]" />
                                     </div>
-
-                                    <div
-                                        key={currentProduct._id}
-                                        className="animate-[fadeUp_500ms_ease-out]"
+                                ) : current ? (
+                                    <motion.div
+                                        key={current._id}
+                                        initial={reduceMotion ? false : { opacity: 0, y: 20 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        transition={{ duration: 0.55 }}
                                     >
-                                        <p className="text-[9px] font-semibold uppercase tracking-[0.23em] text-neutral-500">
-                                            {getCategoryName(
-                                                currentProduct.category
-                                            )}
+                                        <p className="mt-14 text-[9px] font-semibold uppercase tracking-[0.22em] text-[#77766F]">
+                                            {categoryName(current.category)}
                                         </p>
-
-                                        <h1 className="mt-4 max-w-xl text-4xl font-medium leading-[1.08] tracking-[-0.055em] sm:text-5xl xl:text-6xl">
-                                            {currentProduct.name}
+                                        <h1 className="mt-5 max-w-[590px] font-serif text-[3.6rem] font-normal leading-[0.94] tracking-[-0.065em] sm:text-7xl xl:text-[6.5rem]">
+                                            {current.name}
                                         </h1>
-
-                                        <p className="mt-5 line-clamp-3 max-w-md text-xs leading-7 text-neutral-500 sm:text-sm">
-                                            {currentProduct.description ||
-                                                "Discover the details, quality and character of this A7 FASHION essential."}
+                                        <p className="mt-6 max-w-sm text-xs leading-7 text-[#77766F] sm:text-sm">
+                                            {current.description ||
+                                                "Everyday pieces, considered details and a fit that feels right."}
                                         </p>
-
-                                        <div className="mt-7 flex flex-wrap items-center gap-3">
-                                            <span className="text-lg font-semibold">
-                                                ₹{formatPrice(currentProduct.price)}
+                                        <div className="mt-7 flex items-center gap-3">
+                                            <span className="text-base font-semibold">
+                                                ₹{money(current.price)}
                                             </span>
-
-                                            {currentProduct.originalPrice !== undefined &&
-                                                currentProduct.originalPrice > currentProduct.price && (
-                                                <>
-                                                    <span className="text-sm text-neutral-400 line-through">
-                                                        ₹
-                                                        {formatPrice(
-                                                            currentProduct.originalPrice
-                                                        )}
+                                            {current.originalPrice &&
+                                                current.originalPrice > current.price && (
+                                                    <span className="text-xs text-[#89877F] line-through">
+                                                        ₹{money(current.originalPrice)}
                                                     </span>
-
-                                                    <span className="bg-[#D9D4C9] px-2.5 py-1 text-[9px] font-bold tracking-wider text-[#514D44]">
-                                                        {getDiscount(
-                                                            currentProduct
-                                                        )}
-                                                        % OFF
-                                                    </span>
-                                                </>
+                                                )}
+                                            {discountOf(current) > 0 && (
+                                                <span className="text-[9px] font-bold uppercase tracking-wider text-[#77766F]">
+                                                    {discountOf(current)}% off
+                                                </span>
                                             )}
                                         </div>
-
                                         <Link
-                                            to={`/product/${currentProduct.slug}`}
-                                            className="group mt-9 inline-flex w-fit items-center gap-7 bg-[#20201E] px-7 py-4 text-[9px] font-bold tracking-[0.17em] text-white transition hover:bg-neutral-700 sm:px-9 sm:py-5"
+                                            to={`/product/${current.slug}`}
+                                            className="group mt-8 inline-flex items-center gap-8 bg-[#22221F] px-6 py-4 text-[9px] font-bold uppercase tracking-[0.18em] text-white transition hover:bg-[#45443E]"
                                         >
-                                            DISCOVER THIS PIECE
-                                            <FiArrowUpRight
-                                                size={17}
+                                            Discover the piece
+                                            <ArrowUpRight
+                                                size={16}
                                                 className="transition-transform group-hover:translate-x-1 group-hover:-translate-y-1"
                                             />
                                         </Link>
-                                    </div>
-
-                                    <div className="mt-10 flex items-center gap-3 sm:mt-12">
-                                        <button
-                                            type="button"
-                                            onClick={previousSlide}
-                                            disabled={carouselProducts.length < 2}
-                                            aria-label="Previous product"
-                                            className="flex h-10 w-10 items-center justify-center rounded-full border border-neutral-400 text-neutral-700 transition hover:bg-[#20201E] hover:text-white disabled:opacity-30"
+                                    </motion.div>
+                                ) : (
+                                    <div className="mt-14">
+                                        <h1 className="font-serif text-6xl leading-none tracking-tight sm:text-7xl">
+                                            Dress like
+                                            <br />
+                                            yourself.
+                                        </h1>
+                                        <Link
+                                            to="/shop"
+                                            className="mt-8 inline-flex bg-[#22221F] px-6 py-4 text-[9px] font-bold uppercase tracking-widest text-white"
                                         >
-                                            <FiArrowLeft size={16} />
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={nextSlide}
-                                            disabled={carouselProducts.length < 2}
-                                            aria-label="Next product"
-                                            className="flex h-10 w-10 items-center justify-center rounded-full border border-neutral-400 text-neutral-700 transition hover:bg-[#20201E] hover:text-white disabled:opacity-30"
-                                        >
-                                            <FiArrowRight size={16} />
-                                        </button>
-
-                                        <div className="ml-2 flex items-center gap-1.5 sm:ml-4 sm:gap-2">
-                                            {carouselProducts.map(
-                                                (product, index) => (
-                                                    <button
-                                                        key={product._id}
-                                                        type="button"
-                                                        onClick={() =>
-                                                            setActiveSlide(index)
-                                                        }
-                                                        aria-label={`Show ${product.name}`}
-                                                        className={`h-[3px] transition-all duration-500 ${
-                                                            activeSlide === index
-                                                                ? "w-8 bg-[#20201E] sm:w-10"
-                                                                : "w-3 bg-neutral-400 hover:bg-neutral-600"
-                                                        }`}
-                                                    />
-                                                )
-                                            )}
-                                        </div>
-
-                                        <span className="ml-auto text-[9px] tracking-[0.18em] text-neutral-500">
-                                            {String(activeSlide + 1).padStart(
-                                                2,
-                                                "0"
-                                            )}{" "}
-                                            /{" "}
-                                            {String(
-                                                carouselProducts.length
-                                            ).padStart(2, "0")}
-                                        </span>
+                                            Explore the shop
+                                        </Link>
                                     </div>
-                                </div>
-
-                                <div className="relative order-1 min-h-[310px] overflow-hidden bg-[#DDD9D0] sm:min-h-[390px] lg:order-2 lg:min-h-[500px]">
-                                    {currentImage ? (
-                                        <img
-                                            key={currentProduct._id}
-                                            src={currentImage}
-                                            alt={currentProduct.name}
-                                            className="absolute inset-0 h-full w-full animate-[fadeUp_600ms_ease-out] object-cover object-center"
-                                        />
-                                    ) : (
-                                        <div className="absolute inset-0 flex items-center justify-center text-xs tracking-[0.3em] text-neutral-500">
-                                            A7 FASHION
-                                        </div>
-                                    )}
-
-                                    <div className="absolute left-5 top-5 bg-white/90 px-4 py-2 text-[8px] font-bold tracking-[0.2em] text-neutral-800 backdrop-blur-sm">
-                                        {currentProduct.isFeatured
-                                            ? "A7 FEATURED"
-                                            : "A7 COLLECTION"}
-                                    </div>
-
-                                    <div className="absolute bottom-5 right-5 hidden max-w-[230px] bg-white/90 px-5 py-4 text-right backdrop-blur-sm sm:block">
-                                        <p className="text-[8px] tracking-[0.2em] text-neutral-500">
-                                            SELECTED FOR YOU
-                                        </p>
-                                        <p className="mt-2 text-xs font-semibold text-neutral-800">
-                                            {currentProduct.name}
-                                        </p>
-                                    </div>
-                                </div>
+                                )}
                             </div>
-                        ) : (
-                            <div className="flex min-h-[420px] flex-col items-center justify-center px-6 text-center">
-                                <p className="text-[9px] tracking-[0.3em] text-neutral-500">
-                                    A7 FASHION
-                                </p>
-                                <h1 className="mt-5 text-4xl font-medium tracking-tight sm:text-5xl">
-                                    Discover your style.
-                                </h1>
-                                <Link
-                                    to="/shop"
-                                    className="mt-8 bg-[#20201E] px-8 py-4 text-[9px] font-bold tracking-widest text-white"
+
+                            <div className="mt-12 flex items-center gap-3">
+                                <button
+                                    type="button"
+                                    onClick={previous}
+                                    disabled={heroProducts.length < 2}
+                                    aria-label="Previous featured product"
+                                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[#BDBAB1] transition hover:bg-[#22221F] hover:text-white disabled:opacity-30"
                                 >
-                                    EXPLORE COLLECTION
-                                </Link>
+                                    <ArrowLeft size={15} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={next}
+                                    disabled={heroProducts.length < 2}
+                                    aria-label="Next featured product"
+                                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[#BDBAB1] transition hover:bg-[#22221F] hover:text-white disabled:opacity-30"
+                                >
+                                    <ArrowRight size={15} />
+                                </button>
+                                <div className="ml-2 flex items-center gap-1.5">
+                                    {heroProducts.map((product, index) => (
+                                        <button
+                                            key={product._id}
+                                            type="button"
+                                            onClick={() => setSlide(index)}
+                                            aria-label={`Show ${product.name}`}
+                                            className={`h-[3px] transition-all ${
+                                                slide === index
+                                                    ? "w-9 bg-[#22221F]"
+                                                    : "w-3 bg-[#BDBAB1]"
+                                            }`}
+                                        />
+                                    ))}
+                                </div>
+                                <span className="ml-auto text-[9px] tabular-nums tracking-[0.15em] text-[#77766F]">
+                                    {String(slide + 1).padStart(2, "0")} /{" "}
+                                    {String(heroProducts.length).padStart(2, "0")}
+                                </span>
                             </div>
-                        )}
+                        </div>
+
+                        <div className="relative order-1 min-h-[350px] overflow-hidden bg-[#D5D2C9] sm:min-h-[500px] lg:order-2 lg:min-h-[590px]">
+                            {current && imageOf(current) ? (
+                                <motion.img
+                                    key={current._id}
+                                    src={imageOf(current)}
+                                    alt={current.name}
+                                    initial={reduceMotion ? false : { opacity: 0, scale: 1.04 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    transition={{ duration: 0.8 }}
+                                    className="absolute inset-0 h-full w-full object-cover"
+                                />
+                            ) : (
+                                <div className="absolute inset-0 flex items-center justify-center font-serif text-4xl text-[#77766F]">
+                                    A7 FASHION
+                                </div>
+                            )}
+                            <div className="absolute left-5 top-5 flex items-center gap-2 bg-[#F9F8F5]/90 px-3 py-2 text-[8px] font-bold uppercase tracking-[0.2em] backdrop-blur">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#77766F]" />
+                                The current edit
+                            </div>
+                            <div className="absolute bottom-5 right-5 hidden max-w-[190px] bg-[#F9F8F5]/90 p-4 text-right backdrop-blur sm:block">
+                                <p className="text-[8px] uppercase tracking-[0.2em] text-[#77766F]">
+                                    Selected piece
+                                </p>
+                                <p className="mt-2 text-xs font-semibold">
+                                    {current?.name || "A7 Collection"}
+                                </p>
+                            </div>
+                        </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-2 pt-4 sm:px-3">
-                        <p className="text-[8px] font-semibold tracking-[0.22em] text-neutral-500 sm:text-[9px]">
-                            CONTEMPORARY MENSWEAR
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DAD8D1] py-4">
+                        <p className="text-[8px] font-semibold uppercase tracking-[0.22em] text-[#77766F]">
+                            Built around the everyday
                         </p>
-                        <p className="text-[8px] tracking-[0.18em] text-neutral-400 sm:text-[9px]">
-                            DESIGNED TO DEFINE YOUR STYLE
+                        <p className="text-[8px] uppercase tracking-[0.22em] text-[#77766F]">
+                            Less noise. Better choices.
                         </p>
                     </div>
                 </div>
             </section>
 
-            <section className="border-y border-neutral-200 bg-white px-5 py-6">
-                <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 text-center sm:grid-cols-3 sm:gap-8">
-                    {[
-                        "DESIGNED FOR EVERYDAY",
-                        "QUALITY IN EVERY DETAIL",
-                        "CONFIDENCE IN EVERY FIT",
-                    ].map((item) => (
-                        <p
-                            key={item}
-                            className="text-[9px] font-semibold tracking-[0.2em] text-neutral-500"
-                        >
-                            {item}
-                        </p>
-                    ))}
-                </div>
-            </section>
-
-            <section className="mx-auto max-w-[1500px] px-6 py-20 sm:px-12 sm:py-24 lg:px-20 lg:py-28">
-                <div className="mb-10 flex items-end justify-between gap-4">
+            <section className="mx-auto max-w-[1600px] px-5 py-20 sm:px-10 sm:py-28 lg:px-16">
+                <motion.div
+                    variants={reveal}
+                    initial="hidden"
+                    whileInView="visible"
+                    viewport={{ once: true, amount: 0.2 }}
+                    transition={{ duration: 0.6 }}
+                    className="mb-10 grid gap-6 sm:grid-cols-[1fr_auto] sm:items-end"
+                >
                     <div>
-                        <p className="text-[9px] font-semibold tracking-[0.3em] text-neutral-400">
-                            DISCOVER A7
+                        <p className="text-[9px] font-bold uppercase tracking-[0.28em] text-[#89877F]">
+                            Browse by mood
                         </p>
-                        <h2 className="mt-3 text-3xl font-medium tracking-[-0.045em] sm:text-5xl">
-                            Explore collections.
+                        <h2 className="mt-4 max-w-2xl font-serif text-4xl leading-[1.04] tracking-[-0.05em] sm:text-6xl">
+                            A collection for
+                            <br className="hidden sm:block" /> every version of you.
                         </h2>
-                        <p className="mt-3 text-xs text-neutral-500 sm:text-sm">
-                            Find the pieces that define your everyday style.
-                        </p>
                     </div>
-
                     <Link
                         to="/shop"
-                        className="hidden items-center gap-2 text-[9px] font-bold tracking-[0.18em] transition hover:gap-4 sm:flex"
+                        className="inline-flex items-center gap-3 border-b border-[#22221F] pb-2 text-[9px] font-bold uppercase tracking-[0.17em] transition hover:gap-5"
                     >
-                        VIEW ALL <FiArrowUpRight size={15} />
+                        View all collections <ArrowUpRight size={14} />
                     </Link>
-                </div>
+                </motion.div>
 
                 {loading ? (
-                    <div className="grid gap-5 md:grid-cols-2">
-                        {[1, 2].map((item) => (
+                    <div className="grid gap-4 md:grid-cols-3">
+                        {[1, 2, 3].map((item) => (
                             <div
                                 key={item}
-                                className="h-[430px] animate-pulse bg-neutral-100 sm:h-[540px]"
+                                className="aspect-[4/5] animate-pulse bg-[#EAE8E1]"
                             />
                         ))}
                     </div>
-                ) : collections.length ? (
-                    <div className="grid gap-5 md:grid-cols-2">
-                        {collections.map((collection, index) => (
+                ) : collectionTiles.length ? (
+                    <div className="grid gap-4 md:grid-cols-12">
+                        {collectionTiles.map((collection, index) => (
                             <Link
                                 key={collection._id}
                                 to={`/category/${collection.slug}`}
-                                className={`group relative min-h-[400px] overflow-hidden bg-[#E8E5DE] sm:min-h-[520px] ${
-                                    index === 0 && collections.length === 3
-                                        ? "md:row-span-2 md:min-h-full"
-                                        : ""
+                                className={`group relative min-h-[390px] overflow-hidden bg-[#E4E1D9] ${
+                                    index === 0
+                                        ? "md:col-span-6 md:row-span-2 md:min-h-[790px]"
+                                        : "md:col-span-6 md:min-h-[388px]"
                                 }`}
                             >
                                 {collection.image && (
@@ -525,305 +602,486 @@ const Home = () => {
                                         src={collection.image}
                                         alt={collection.name}
                                         loading="lazy"
-                                        className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                                        className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.035]"
                                     />
                                 )}
-
-                                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
-
-                                <div className="absolute bottom-0 left-0 right-0 flex items-end justify-between p-7 text-white sm:p-10">
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/5 to-transparent" />
+                                <div className="absolute inset-x-0 bottom-0 flex items-end justify-between p-6 text-white sm:p-9">
                                     <div>
-                                        <p className="mb-3 text-[9px] tracking-[0.25em] text-white/70">
-                                            COLLECTION 0{index + 1}
+                                        <p className="text-[8px] uppercase tracking-[0.25em] text-white/70">
+                                            0{index + 1} / Collection
                                         </p>
-                                        <h3 className="text-4xl font-medium tracking-[-0.04em] sm:text-5xl">
+                                        <h3 className="mt-3 font-serif text-4xl tracking-tight sm:text-5xl">
                                             {collection.name}
                                         </h3>
-                                        <p className="mt-3 text-xs text-white/70">
-                                            {collection.productCount}{" "}
-                                            {collection.productCount === 1
-                                                ? "piece"
-                                                : "pieces"}{" "}
-                                            to explore
+                                        <p className="mt-2 text-[10px] text-white/75">
+                                            {collection.count}{" "}
+                                            {collection.count === 1 ? "piece" : "pieces"}
                                         </p>
                                     </div>
-
-                                    <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/60 transition group-hover:bg-white group-hover:text-black">
-                                        <FiArrowUpRight size={20} />
+                                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/70 transition group-hover:bg-white group-hover:text-[#22221F]">
+                                        <ArrowUpRight size={18} />
                                     </span>
                                 </div>
                             </Link>
                         ))}
                     </div>
                 ) : (
-                    <div className="bg-[#F5F4F1] px-6 py-20 text-center">
-                        <p className="text-sm text-neutral-500">
-                            Collections will appear here once they're added.
-                        </p>
+                    <div className="bg-[#EAE8E1] px-6 py-20 text-center text-sm text-[#77766F]">
+                        Collections will appear here when they are available.
                     </div>
                 )}
             </section>
 
-            <section className="bg-[#F5F4F1] px-6 py-20 sm:px-12 sm:py-24 lg:px-20 lg:py-28">
-                <div className="mx-auto max-w-[1500px]">
-                    <div className="mb-12 flex items-end justify-between gap-5">
+            <section className="bg-[#EEECE6] px-5 py-20 sm:px-10 sm:py-24 lg:px-16">
+                <div className="mx-auto max-w-[1600px]">
+                    <div className="mb-10 flex flex-wrap items-end justify-between gap-5">
                         <div>
-                            <p className="text-[9px] font-semibold tracking-[0.3em] text-neutral-400">
-                                THE A7 EDIT
+                            <p className="text-[9px] font-bold uppercase tracking-[0.28em] text-[#89877F]">
+                                A7 / Selected pieces
                             </p>
-                            <h2 className="mt-3 text-3xl font-medium tracking-[-0.045em] sm:text-5xl">
-                                Pieces to own.
+                            <h2 className="mt-3 font-serif text-4xl tracking-[-0.05em] sm:text-6xl">
+                                The pieces edit.
                             </h2>
-                            <p className="mt-3 text-xs text-neutral-500 sm:text-sm">
-                                The essentials worth adding to your rotation.
+                            <p className="mt-3 max-w-md text-xs leading-6 text-[#77766F] sm:text-sm">
+                                A few standouts to start with. No endless scrolling required.
                             </p>
                         </div>
-
                         <Link
                             to="/shop"
-                            className="hidden items-center gap-2 text-[9px] font-bold tracking-[0.18em] transition hover:gap-4 sm:flex"
+                            className="inline-flex items-center gap-3 border-b border-[#22221F] pb-2 text-[9px] font-bold uppercase tracking-[0.17em] transition hover:gap-5"
                         >
-                            SHOP ALL <FiArrowUpRight size={15} />
+                            Shop everything <ArrowUpRight size={14} />
                         </Link>
                     </div>
 
                     {error ? (
-                        <div className="py-16 text-center">
-                            <p className="text-sm text-red-600">{error}</p>
-                            <p className="mt-2 text-xs text-neutral-500">
-                                Please check your backend connection.
+                        <div className="border border-[#D6D2C8] bg-[#F9F8F5] px-6 py-14 text-center">
+                            <p className="text-sm">{error}</p>
+                            <p className="mt-2 text-xs text-[#77766F]">
+                                Check your backend URL and product endpoint.
                             </p>
                         </div>
                     ) : loading ? (
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-9 sm:gap-x-6 lg:grid-cols-4">
+                        <div className="grid grid-cols-2 gap-x-4 gap-y-8 lg:grid-cols-4 lg:gap-x-6">
                             {[1, 2, 3, 4].map((item) => (
                                 <div key={item}>
-                                    <div className="aspect-[3/4] animate-pulse bg-neutral-200" />
-                                    <div className="mt-4 h-3 w-1/2 animate-pulse bg-neutral-200" />
-                                    <div className="mt-3 h-4 w-3/4 animate-pulse bg-neutral-200" />
+                                    <div className="aspect-[3/4] animate-pulse bg-[#DCD9D1]" />
+                                    <div className="mt-4 h-3 w-1/2 animate-pulse bg-[#DCD9D1]" />
+                                    <div className="mt-3 h-4 w-3/4 animate-pulse bg-[#DCD9D1]" />
                                 </div>
                             ))}
                         </div>
-                    ) : featuredProducts.length ? (
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-9 sm:gap-x-6 lg:grid-cols-4">
-                            {featuredProducts.map((product) => {
-                                const image = getImage(product);
-                                const discount = getDiscount(product);
-
+                    ) : editProducts.length ? (
+                        <div className="grid grid-cols-2 gap-x-4 gap-y-9 lg:grid-cols-4 lg:gap-x-6">
+                            {editProducts.map((product, index) => {
+                                const image = imageOf(product);
+                                const wished = wishlistIds.includes(product._id);
+                                const discount = discountOf(product);
                                 return (
-                                    <Link
-                                        to={`/product/${product.slug}`}
+                                    <motion.article
                                         key={product._id}
+                                        initial={reduceMotion ? false : { opacity: 0, y: 20 }}
+                                        whileInView={{ opacity: 1, y: 0 }}
+                                        viewport={{ once: true, amount: 0.15 }}
+                                        transition={{ duration: 0.5, delay: index * 0.07 }}
                                         className="group min-w-0"
                                     >
-                                        <div className="relative aspect-[3/4] overflow-hidden bg-[#E5E2DC]">
+                                        <div className="relative aspect-[3/4] overflow-hidden bg-[#DCD9D1]">
+                                            <Link
+                                                to={`/product/${product.slug}`}
+                                                aria-label={`View ${product.name}`}
+                                                className="absolute inset-0 z-[1]"
+                                            />
                                             {image ? (
                                                 <img
                                                     src={image}
                                                     alt={product.name}
                                                     loading="lazy"
-                                                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                                                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.045]"
                                                 />
                                             ) : (
-                                                <div className="flex h-full items-center justify-center text-xs tracking-widest text-neutral-400">
-                                                    A7 FASHION
+                                                <div className="flex h-full items-center justify-center font-serif text-2xl text-[#89877F]">
+                                                    A7
                                                 </div>
                                             )}
-
-                                            {product.isFeatured && (
-                                                <span className="absolute left-3 top-3 bg-white px-3 py-2 text-[8px] font-bold tracking-[0.15em] sm:left-4 sm:top-4">
-                                                    FEATURED
-                                                </span>
-                                            )}
-
-                                            {discount > 0 && (
-                                                <span className="absolute right-3 top-3 bg-[#20201E] px-2.5 py-2 text-[8px] font-bold tracking-wider text-white sm:right-4 sm:top-4">
-                                                    -{discount}%
-                                                </span>
-                                            )}
-
-                                            <span className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-sm transition-all group-hover:opacity-100 sm:bottom-4 sm:right-4">
-                                                <FiArrowUpRight size={18} />
+                                            <span className="absolute left-3 top-3 z-[2] text-[8px] font-bold uppercase tracking-[0.17em] text-[#22221F]">
+                                                {product.isFeatured ? "A7 selected" : `Edit 0${index + 1}`}
                                             </span>
+                                            {discount > 0 && (
+                                                <span className="absolute bottom-3 left-3 z-[2] bg-[#F9F8F5] px-2.5 py-2 text-[8px] font-bold tracking-wider">
+                                                    {discount}% OFF
+                                                </span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => void toggleWishlist(product._id)}
+                                                disabled={wishlistBusy.includes(product._id)}
+                                                aria-label={
+                                                    wished
+                                                        ? "Remove from wishlist"
+                                                        : "Add to wishlist"
+                                                }
+                                                aria-pressed={wished}
+                                                className={`absolute right-3 top-3 z-[3] flex h-10 w-10 items-center justify-center rounded-full bg-[#F9F8F5]/95 shadow-sm transition hover:scale-105 disabled:opacity-50 ${
+                                                    wished ? "text-[#B3263A]" : "text-[#33322E]"
+                                                }`}
+                                            >
+                                                <Heart
+                                                    size={17}
+                                                    strokeWidth={1.7}
+                                                    fill={wished ? "currentColor" : "none"}
+                                                />
+                                            </button>
+                                            <Link
+                                                to={`/product/${product.slug}`}
+                                                aria-label={`Open ${product.name}`}
+                                                className="absolute bottom-3 right-3 z-[2] flex h-10 w-10 translate-y-2 items-center justify-center rounded-full bg-[#F9F8F5] opacity-0 transition duration-300 hover:bg-[#22221F] hover:text-white group-hover:translate-y-0 group-hover:opacity-100"
+                                            >
+                                                <ArrowUpRight size={17} />
+                                            </Link>
                                         </div>
-
-                                        <div className="mt-4">
-                                            <p className="text-[8px] font-semibold tracking-[0.2em] text-neutral-400 sm:text-[9px]">
-                                                {getCategoryName(
-                                                    product.category
-                                                ).toUpperCase()}
+                                        <Link
+                                            to={`/product/${product.slug}`}
+                                            className="mt-4 block"
+                                        >
+                                            <p className="text-[8px] font-semibold uppercase tracking-[0.2em] text-[#89877F]">
+                                                {categoryName(product.category)}
                                             </p>
-
-                                            <h3 className="mt-2 truncate text-xs font-medium transition-colors group-hover:text-neutral-500 sm:text-sm">
+                                            <h3 className="mt-2 truncate text-xs font-medium sm:text-sm">
                                                 {product.name}
                                             </h3>
-
                                             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                                                 <span className="font-semibold">
-                                                    ₹{formatPrice(product.price)}
+                                                    ₹{money(product.price)}
                                                 </span>
-
-                                                {product.originalPrice !== undefined &&
+                                                {product.originalPrice &&
                                                     product.originalPrice > product.price && (
-                                                        <span className="line-through">
-                                                            ₹{product.originalPrice.toLocaleString("en-IN")}
+                                                        <span className="text-[#89877F] line-through">
+                                                            ₹{money(product.originalPrice)}
                                                         </span>
                                                     )}
                                             </div>
-                                        </div>
-                                    </Link>
+                                        </Link>
+                                    </motion.article>
                                 );
                             })}
                         </div>
                     ) : (
-                        <div className="py-16 text-center">
-                            <p className="text-sm text-neutral-500">
-                                New pieces are coming soon.
-                            </p>
+                        <div className="py-16 text-center text-sm text-[#77766F]">
+                            New pieces are on their way.
                         </div>
                     )}
-
-                    <div className="mt-12 text-center sm:hidden">
-                        <Link
-                            to="/shop"
-                            className="inline-flex items-center gap-3 border-b border-black pb-2 text-[9px] font-bold tracking-[0.2em]"
+                    {wishlistMessage && (
+                        <p
+                            role="status"
+                            className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 bg-[#22221F] px-5 py-3 text-xs text-white shadow-xl"
                         >
-                            EXPLORE ALL PRODUCTS <FiArrowRight />
-                        </Link>
+                            {wishlistMessage}
+                        </p>
+                    )}
+                </div>
+            </section>
+
+            <section className="px-5 py-20 sm:px-10 sm:py-28 lg:px-16">
+                <div className="mx-auto max-w-[1600px]">
+                    <div className="mb-12 grid gap-5 sm:grid-cols-[1fr_0.65fr] sm:items-end">
+                        <div>
+                            <p className="text-[9px] font-bold uppercase tracking-[0.28em] text-[#89877F]">
+                                The shopping journey
+                            </p>
+                            <h2 className="mt-4 max-w-2xl font-serif text-4xl leading-[1.03] tracking-[-0.05em] sm:text-6xl">
+                                Five little steps.
+                                <br />
+                                One good find.
+                            </h2>
+                        </div>
+                        <p className="max-w-sm text-xs leading-7 text-[#77766F] sm:justify-self-end sm:text-sm">
+                            From the first look to the moment it arrives, we keep
+                            the process clear and straightforward.
+                        </p>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                        {steps.map((step, index) => {
+                            const Icon = step.icon;
+                            return (
+                                <motion.div
+                                    key={step.number}
+                                    initial={reduceMotion ? false : { opacity: 0, y: 24 }}
+                                    whileInView={{ opacity: 1, y: 0 }}
+                                    viewport={{ once: true, amount: 0.2 }}
+                                    transition={{ duration: 0.55, delay: index * 0.08 }}
+                                    className="group"
+                                >
+                                    <div
+                                        className={`relative flex aspect-[0.94/1] flex-col justify-between overflow-hidden p-6 transition duration-500 group-hover:-translate-y-1 sm:aspect-[0.82/1] ${step.color} ${step.ink} ${step.shape}`}
+                                    >
+                                        <div className="flex items-start justify-between">
+                                            <span className="text-[10px] font-bold tracking-[0.18em]">
+                                                {step.number}
+                                            </span>
+                                            <ArrowUpRight
+                                                size={16}
+                                                className="transition-transform duration-300 group-hover:translate-x-1 group-hover:-translate-y-1"
+                                            />
+                                        </div>
+                                        <div className="relative">
+                                            <Icon
+                                                size={66}
+                                                strokeWidth={1.15}
+                                                className="mb-7 transition-transform duration-500 group-hover:rotate-[-7deg] group-hover:scale-110"
+                                            />
+                                            <h3 className="max-w-[180px] font-serif text-2xl leading-[1.05] tracking-tight">
+                                                {step.title}
+                                            </h3>
+                                            <p className="mt-3 max-w-[210px] text-[11px] leading-5 opacity-75">
+                                                {step.description}
+                                            </p>
+                                        </div>
+                                        <span className="absolute -bottom-10 -right-5 select-none font-serif text-[9rem] leading-none opacity-[0.07]">
+                                            {step.number}
+                                        </span>
+                                    </div>
+                                </motion.div>
+                            );
+                        })}
                     </div>
                 </div>
             </section>
 
-            <section className="bg-[#22221F] px-6 py-20 text-white sm:px-12 sm:py-28 lg:px-20">
-                <div className="mx-auto grid max-w-[1400px] items-center gap-12 lg:grid-cols-2 lg:gap-20">
-                    <div>
-                        <p className="text-[9px] font-semibold tracking-[0.35em] text-white/50">
-                            THE A7 PHILOSOPHY
+            <section className="bg-[#252520] text-[#F9F8F5]">
+                <div className="mx-auto grid max-w-[1600px] lg:grid-cols-2">
+                    <div className="flex flex-col justify-center px-6 py-20 sm:px-12 sm:py-28 lg:px-20">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/45">
+                            A point of view
                         </p>
-
-                        <h2 className="mt-7 text-5xl font-medium leading-[1.04] tracking-[-0.06em] sm:text-7xl">
-                            Less ordinary.
+                        <h2 className="mt-7 font-serif text-6xl leading-[0.95] tracking-[-0.06em] sm:text-8xl">
+                            Wear what
                             <br />
-                            <span className="font-serif font-normal italic text-[#C9C2B5]">
-                                More you.
-                            </span>
+                            <span className="italic text-[#C9C5B9]">feels right.</span>
                         </h2>
-
-                        <p className="mt-7 max-w-md text-sm leading-8 text-white/60">
-                            Style is not about following every trend. It is
-                            about knowing what works for you. A7 brings
-                            together contemporary menswear and everyday
-                            essentials for a more confident way of dressing.
+                        <p className="mt-7 max-w-md text-xs leading-7 text-white/55 sm:text-sm">
+                            Personal style is built one choice at a time. A7 brings
+                            together contemporary pieces and everyday essentials
+                            that make getting dressed feel like your own thing.
                         </p>
-
                         <Link
                             to="/shop"
-                            className="group mt-9 inline-flex items-center gap-6 border-b border-white/50 pb-3 text-[9px] font-bold tracking-[0.2em] transition hover:border-white"
+                            className="group mt-9 inline-flex w-fit items-center gap-7 border-b border-white/40 pb-3 text-[9px] font-bold uppercase tracking-[0.2em] transition hover:border-white"
                         >
-                            EXPLORE THE COLLECTION
-                            <FiArrowUpRight
+                            Find your next piece
+                            <ArrowUpRight
                                 size={16}
                                 className="transition-transform group-hover:translate-x-1 group-hover:-translate-y-1"
                             />
                         </Link>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-3 sm:gap-5">
-                        <div className="relative aspect-[4/5] overflow-hidden bg-[#3A3934]">
-                            <img
-                                src="https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=900&q=85"
-                                alt="Men's outerwear"
-                                loading="lazy"
-                                className="h-full w-full object-cover opacity-85 transition duration-700 hover:scale-105"
-                            />
+                    <div className="grid min-h-[480px] grid-cols-2 gap-2 p-2 sm:min-h-[650px] sm:gap-3 sm:p-3">
+                        <div className="relative overflow-hidden bg-[#41413A]">
+                            {editProducts[0] && imageOf(editProducts[0]) && (
+                                <img
+                                    src={imageOf(editProducts[0])}
+                                    alt={editProducts[0].name}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover opacity-90 transition duration-700 hover:scale-105"
+                                />
+                            )}
                         </div>
-
-                        <div className="relative mt-12 aspect-[4/5] overflow-hidden bg-[#3A3934] sm:mt-20">
-                            <img
-                                src="https://images.unsplash.com/photo-1617137968427-85924c800a22?auto=format&fit=crop&w=900&q=85"
-                                alt="Contemporary men's fashion"
-                                loading="lazy"
-                                className="h-full w-full object-cover opacity-85 transition duration-700 hover:scale-105"
-                            />
+                        <div className="relative mt-14 overflow-hidden bg-[#41413A] sm:mt-24">
+                            {editProducts[1] && imageOf(editProducts[1]) && (
+                                <img
+                                    src={imageOf(editProducts[1])}
+                                    alt={editProducts[1].name}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover opacity-90 transition duration-700 hover:scale-105"
+                                />
+                            )}
                         </div>
                     </div>
                 </div>
             </section>
 
-            <section className="mx-auto max-w-[1300px] px-6 py-20 sm:px-12 sm:py-28">
-                <div className="mb-16 text-center">
-                    <p className="text-[9px] font-semibold tracking-[0.3em] text-neutral-400">
-                        THE A7 DIFFERENCE
-                    </p>
-                    <h2 className="mt-4 text-3xl font-medium tracking-[-0.045em] sm:text-5xl">
-                        Made with intention.
-                    </h2>
-                </div>
-
-                <div className="grid grid-cols-1 gap-12 text-center sm:grid-cols-3 sm:gap-8">
-                    {[
-                        {
-                            number: "01",
-                            title: "Thoughtful Design",
-                            description:
-                                "Modern silhouettes with attention to every detail.",
-                        },
-                        {
-                            number: "02",
-                            title: "Everyday Comfort",
-                            description:
-                                "Styles made to move with you throughout the day.",
-                        },
-                        {
-                            number: "03",
-                            title: "Timeless Appeal",
-                            description:
-                                "Versatile essentials that go beyond passing trends.",
-                        },
-                    ].map((item) => (
-                        <div key={item.number}>
-                            <span className="text-[10px] tracking-[0.2em] text-neutral-300">
-                                {item.number}
-                            </span>
-                            <h3 className="mt-5 text-lg font-medium">
-                                {item.title}
-                            </h3>
-                            <p className="mx-auto mt-3 max-w-xs text-xs leading-7 text-neutral-500 sm:text-sm">
-                                {item.description}
-                            </p>
-                        </div>
-                    ))}
+            <section className="px-5 py-20 sm:px-10 sm:py-24 lg:px-16">
+                <div className="mx-auto max-w-[1200px]">
+                    <div className="mb-12 text-center">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.28em] text-[#89877F]">
+                            Why A7
+                        </p>
+                        <h2 className="mt-4 font-serif text-4xl tracking-[-0.05em] sm:text-6xl">
+                            The details matter.
+                        </h2>
+                    </div>
+                    <div className="grid gap-10 border-y border-[#DAD8D1] py-10 sm:grid-cols-3 sm:gap-8">
+                        {[
+                            {
+                                number: "01",
+                                title: "Considered design",
+                                description:
+                                    "Clean, contemporary styles with details that earn their place.",
+                            },
+                            {
+                                number: "02",
+                                title: "Everyday comfort",
+                                description:
+                                    "Pieces selected to work with real routines and real wardrobes.",
+                            },
+                            {
+                                number: "03",
+                                title: "Your kind of style",
+                                description:
+                                    "A space to find the fits, colours and pieces that feel like you.",
+                            },
+                        ].map((item) => (
+                            <div key={item.number} className="text-center">
+                                <span className="text-[9px] tracking-[0.2em] text-[#A09D94]">
+                                    {item.number}
+                                </span>
+                                <h3 className="mt-4 font-serif text-2xl">
+                                    {item.title}
+                                </h3>
+                                <p className="mx-auto mt-3 max-w-xs text-xs leading-6 text-[#77766F]">
+                                    {item.description}
+                                </p>
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </section>
 
-            <section className="bg-[#F1EFEA] px-6 py-20 sm:px-12 sm:py-24">
-                <div className="mx-auto max-w-2xl text-center">
-                    <p className="text-[9px] font-semibold tracking-[0.3em] text-neutral-400">
-                        YOUR STYLE STARTS HERE
-                    </p>
-
-                    <h2 className="mt-5 text-4xl font-medium leading-tight tracking-[-0.055em] sm:text-6xl">
-                        Find your next
-                        <br />
-                        <span className="font-serif font-normal italic">
-                            favourite.
-                        </span>
-                    </h2>
-
-                    <p className="mx-auto mt-5 max-w-md text-xs leading-7 text-neutral-500 sm:text-sm">
-                        Explore the latest from A7 FASHION. Discover your fit,
-                        define your style and make it yours.
-                    </p>
-
+            <section className="px-5 pb-20 sm:px-10 sm:pb-28 lg:px-16">
+                <div className="mx-auto flex max-w-[1600px] flex-col items-start justify-between gap-8 border-t border-[#DAD8D1] pt-10 sm:flex-row sm:items-end">
+                    <div>
+                        <p className="text-[9px] font-bold uppercase tracking-[0.28em] text-[#89877F]">
+                            Make room for something new
+                        </p>
+                        <h2 className="mt-4 max-w-2xl font-serif text-5xl leading-[0.98] tracking-[-0.055em] sm:text-7xl">
+                            Your wardrobe.
+                            <br />
+                            Your rules.
+                        </h2>
+                    </div>
                     <Link
                         to="/shop"
-                        className="mt-9 inline-flex items-center gap-5 bg-[#20201E] px-9 py-5 text-[9px] font-bold tracking-[0.2em] text-white transition hover:bg-neutral-700"
+                        className="inline-flex items-center gap-8 bg-[#22221F] px-7 py-5 text-[9px] font-bold uppercase tracking-[0.18em] text-white transition hover:bg-[#45443E]"
                     >
-                        SHOP THE COLLECTION
-                        <FiArrowUpRight size={17} />
+                        Explore A7 <ArrowUpRight size={16} />
                     </Link>
                 </div>
             </section>
+
+            <footer className="bg-[#1C1C19] px-6 pb-7 pt-14 text-white sm:px-10 lg:px-16">
+                <div className="mx-auto max-w-[1600px]">
+                    <div className="grid gap-12 border-b border-white/10 pb-12 sm:grid-cols-2 lg:grid-cols-[1.4fr_0.8fr_0.9fr_1.2fr]">
+                        <div>
+                            <Link
+                                to="/"
+                                className="font-serif text-4xl tracking-[-0.06em]"
+                            >
+                                A7<span className="text-[#B6A98E]">.</span>
+                            </Link>
+                            <p className="mt-5 max-w-xs text-xs leading-7 text-white/45">
+                                Contemporary menswear and everyday essentials.
+                                Find the pieces that feel like you.
+                            </p>
+                            <a
+                                href="https://www.instagram.com/"
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label="Instagram"
+                                className="mt-6 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 transition hover:border-white hover:text-[#C9C5B9]"
+                            >
+                                <FaInstagram size={16} />
+                            </a>
+                        </div>
+
+                        <div>
+                            <h3 className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#B6A98E]">
+                                Explore
+                            </h3>
+                            <div className="mt-6 flex flex-col gap-4 text-xs text-white/55">
+                                <Link to="/shop" className="transition hover:text-white">
+                                    Shop all
+                                </Link>
+                                <Link
+                                    to="/new-arrivals"
+                                    className="transition hover:text-white"
+                                >
+                                    New arrivals
+                                </Link>
+                                <Link
+                                    to="/about-us"
+                                    className="transition hover:text-white"
+                                >
+                                    Our story
+                                </Link>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h3 className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#B6A98E]">
+                                Help
+                            </h3>
+                            <div className="mt-6 flex flex-col gap-4 text-xs text-white/55">
+                                <Link
+                                    to="/contact-us"
+                                    className="transition hover:text-white"
+                                >
+                                    Contact
+                                </Link>
+                                <Link
+                                    to="/return-policy"
+                                    className="transition hover:text-white"
+                                >
+                                    Returns & refunds
+                                </Link>
+                                <Link
+                                    to="/terms-and-conditions"
+                                    className="transition hover:text-white"
+                                >
+                                    Terms & conditions
+                                </Link>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h3 className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#B6A98E]">
+                                The A7 note
+                            </h3>
+                            <p className="mt-6 max-w-xs text-xs leading-7 text-white/45">
+                                Good style starts with the pieces you reach for
+                                again and again. Take a look around.
+                            </p>
+                            <Link
+                                to="/shop"
+                                className="mt-6 inline-flex items-center gap-3 border-b border-white/35 pb-2 text-[9px] font-bold uppercase tracking-[0.18em] transition hover:border-white"
+                            >
+                                Discover the edit <ArrowUpRight size={14} />
+                            </Link>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-col gap-3 pt-7 text-[8px] uppercase tracking-[0.16em] text-white/35 sm:flex-row sm:items-center sm:justify-between">
+                        <p>© {new Date().getFullYear()} A7 FASHION. All rights reserved.</p>
+                        <a
+                            href="https://a7fashion.in"
+                            className="transition hover:text-white/70"
+                        >
+                            a7fashion.in
+                        </a>
+                        <p>Made for your everyday.</p>
+                    </div>
+                </div>
+            </footer>
+
+            <LoginModal
+                open={loginOpen}
+                onClose={() => {
+                    setLoginOpen(false);
+                    setPendingWishlistId("");
+                }}
+                onSuccess={handleLoginSuccess}
+            />
         </main>
     );
 };

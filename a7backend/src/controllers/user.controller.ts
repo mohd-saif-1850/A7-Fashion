@@ -11,6 +11,7 @@ import generateAccessAndRefreshTokens from "../utils/jwt";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
 import Address from "../models/address.model";
 import generateReferralCode from "../utils/generateReferralCode"
+import mongoose from "mongoose";
 
 const loginAccount = async (
     req: Request,
@@ -657,6 +658,101 @@ export const logoutMobileAccount = async (
                 "Logged out successfully.",
                 {}
             )
+        );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const updateUserRole = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        if (!req.user || req.user.role !== "admin") {
+            throw new apiError(403, "Only admins can update user roles.");
+        }
+
+        const { email, role } = req.body;
+
+        type UserRole = "user" | "team" | "admin";
+
+        const allowedRoles: UserRole[] = ["user", "team", "admin"];
+
+        if (!email || typeof email !== "string") {
+            throw new apiError(400, "User email is required.");
+        }
+
+        const normalizedEmail = email.trim().toLowerCase();
+
+        if (!normalizedEmail) {
+            throw new apiError(400, "Please provide a valid email address.");
+        }
+
+        if (
+            typeof role !== "string" ||
+            !allowedRoles.includes(role as UserRole)
+        ) {
+            throw new apiError(
+                400,
+                "Invalid role. Allowed roles are user, team, and admin."
+            );
+        }
+
+        const newRole = role as UserRole;
+
+        const targetUser = await User.findOne({
+            email: normalizedEmail,
+        });
+
+        if (!targetUser) {
+            throw new apiError(404, "User not found.");
+        }
+
+        if (req.user._id.toString() === targetUser._id.toString()) {
+            throw new apiError(
+                400,
+                "You cannot change your own role."
+            );
+        }
+
+        if (targetUser.role === newRole) {
+            throw new apiError(
+                400,
+                `This user already has the ${newRole} role.`
+            );
+        }
+
+        if (targetUser.role === "admin" && newRole !== "admin") {
+            const adminCount = await User.countDocuments({
+                role: "admin",
+            });
+
+            if (adminCount <= 1) {
+                throw new apiError(
+                    400,
+                    "You cannot demote the last admin."
+                );
+            }
+        }
+
+        const previousRole = targetUser.role;
+
+        targetUser.role = newRole;
+
+        await targetUser.save();
+
+        return res.status(200).json(
+            new apiResponse(200, "User role updated successfully.", {
+                user: {
+                    _id: targetUser._id,
+                    name: targetUser.name,
+                    email: targetUser.email,
+                    previousRole,
+                    role: targetUser.role,
+                },
+            })
         );
     } catch (error) {
         return next(error);

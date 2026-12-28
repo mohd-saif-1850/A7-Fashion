@@ -4,6 +4,7 @@ import axios from "axios";
 import {
     FiArrowUpRight,
     FiCheck,
+    FiHeart,
     FiShoppingCart,
 } from "react-icons/fi";
 import LoginModal from "../components/LoginModal";
@@ -67,6 +68,10 @@ const NewArrivals = () => {
     const [error, setError] = useState("");
     const [retryKey, setRetryKey] = useState(0);
     const [loginOpen, setLoginOpen] = useState(false);
+    const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+    const [wishlistBusy, setWishlistBusy] = useState<string | null>(null);
+    const [pendingWishlistId, setPendingWishlistId] = useState<string | null>(null);
+    const [wishlistError, setWishlistError] = useState("");
 
     const [cartFeedback, setCartFeedback] = useState<{
         productId: string;
@@ -125,6 +130,98 @@ const NewArrivals = () => {
 
         return () => controller.abort();
     }, [retryKey]);
+
+    useEffect(() => {
+        if (!API_URL) return;
+
+        const controller = new AbortController();
+
+        const loadWishlist = async () => {
+            try {
+                const response = await axios.get(`${API_URL}/wishlist/`, {
+                    withCredentials: true,
+                    signal: controller.signal,
+                });
+
+                const result = response.data;
+                const items =
+                    result.items ||
+                    result.data?.items ||
+                    result.wishlist ||
+                    result.data?.wishlist ||
+                    [];
+
+                const ids = items
+                    .map((item: string | { productId?: string | { _id?: string }; _id?: string }) => {
+                        if (typeof item === "string") return item;
+                        if (typeof item.productId === "string") return item.productId;
+                        if (item.productId && typeof item.productId === "object") {
+                            return item.productId._id || "";
+                        }
+                        return item._id || "";
+                    })
+                    .filter(Boolean);
+
+                if (!controller.signal.aborted) setWishlistIds(ids);
+            } catch (err) {
+                if (!controller.signal.aborted && !axios.isCancel(err)) {
+                    setWishlistIds([]);
+                }
+            }
+        };
+
+        void loadWishlist();
+
+        return () => controller.abort();
+    }, []);
+
+    const toggleWishlist = async (productId: string) => {
+        if (!API_URL || wishlistBusy) return;
+
+        setWishlistBusy(productId);
+        setWishlistError("");
+
+        try {
+            const response = await axios.post(
+                `${API_URL}/wishlist/toggle`,
+                { productId },
+                { withCredentials: true }
+            );
+
+            if (response.data.success === false) {
+                throw new Error(response.data.message || "Unable to update wishlist.");
+            }
+
+            const isWishlisted =
+                response.data.data?.isWishlisted ??
+                response.data.isWishlisted ??
+                !wishlistIds.includes(productId);
+
+            setWishlistIds((current) =>
+                isWishlisted
+                    ? current.includes(productId) ? current : [...current, productId]
+                    : current.filter((id) => id !== productId)
+            );
+
+            window.dispatchEvent(new Event("wishlist-updated"));
+        } catch (err) {
+            if (axios.isAxiosError(err) && err.response?.status === 401) {
+                setPendingWishlistId(productId);
+                setLoginOpen(true);
+                return;
+            }
+
+            setWishlistError(
+                axios.isAxiosError(err)
+                    ? err.response?.data?.message || err.message
+                    : err instanceof Error
+                        ? err.message
+                        : "Unable to update wishlist."
+            );
+        } finally {
+            setWishlistBusy(null);
+        }
+    };
 
     const handleAddToCart = async (
         product: IProduct,
@@ -215,10 +312,18 @@ const NewArrivals = () => {
     const handleLoginSuccess = async () => {
         setLoginOpen(false);
 
+        const savedWishlistId = pendingWishlistId;
+        setPendingWishlistId(null);
+
+        if (savedWishlistId) {
+            await toggleWishlist(savedWishlistId);
+        }
+
         const saved = sessionStorage.getItem("a7_pending_cart");
 
         if (!saved) {
             window.dispatchEvent(new Event("cart-updated"));
+            window.dispatchEvent(new Event("wishlist-updated"));
             return;
         }
 
@@ -252,34 +357,6 @@ const NewArrivals = () => {
     return (
         <main className="min-h-screen bg-white text-[#171717]">
             <section className="mx-auto max-w-[1600px] px-4 pb-20 pt-8 sm:px-8 lg:px-12">
-                <div className="relative overflow-hidden bg-[#171717] px-6 py-16 text-white sm:px-12 sm:py-24">
-                    <div className="absolute -right-20 -top-32 h-80 w-80 rounded-full border border-white/10" />
-                    <div className="absolute -right-10 -top-20 h-60 w-60 rounded-full border border-white/10" />
-
-                    <div className="relative max-w-2xl">
-                        <p className="text-[9px] font-semibold tracking-[0.4em] text-[#C5A878]">
-                            A7 / THE LATEST COLLECTION
-                        </p>
-
-                        <h1 className="mt-6 font-serif text-4xl leading-tight sm:text-6xl">
-                            New Arrivals
-                        </h1>
-
-                        <p className="mt-5 max-w-md text-xs leading-7 text-neutral-400 sm:text-sm">
-                            Discover the latest additions to our collection.
-                            Fresh styles, considered details, and everyday
-                            pieces made to stand out.
-                        </p>
-
-                        <div className="mt-8 flex items-center gap-3">
-                            <span className="h-px w-10 bg-[#C5A878]" />
-                            <span className="text-[9px] tracking-[0.25em] text-neutral-300">
-                                DISCOVER WHAT'S NEW
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
                 <div className="mt-12 flex items-end justify-between border-b border-neutral-200 pb-5">
                     <div>
                         <p className="text-[9px] font-semibold tracking-[0.3em] text-neutral-400">
@@ -294,6 +371,12 @@ const NewArrivals = () => {
                         {loading ? "LOADING" : `${products.length} PRODUCTS`}
                     </p>
                 </div>
+
+                {wishlistError && (
+                    <p className="mt-6 text-xs text-red-600" role="status">
+                        {wishlistError}
+                    </p>
+                )}
 
                 {error ? (
                     <div className="py-24 text-center">
@@ -339,7 +422,7 @@ const NewArrivals = () => {
                             return (
                                 <article
                                     key={product._id}
-                                    className="group min-w-0"
+                                    className="group relative min-w-0"
                                 >
                                     <Link
                                         to={`/product/${product.slug}`}
@@ -369,6 +452,28 @@ const NewArrivals = () => {
                                             </span>
                                         </div>
                                     </Link>
+
+                                    <button
+                                        type="button"
+                                        aria-label={
+                                            wishlistIds.includes(product._id)
+                                                ? "Remove from wishlist"
+                                                : "Add to wishlist"
+                                        }
+                                        aria-pressed={wishlistIds.includes(product._id)}
+                                        disabled={wishlistBusy === product._id}
+                                        onClick={() => void toggleWishlist(product._id)}
+                                        className="absolute right-3 top-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white text-neutral-800 shadow-md transition hover:scale-105 disabled:opacity-50"
+                                    >
+                                        <FiHeart
+                                            size={18}
+                                            className={
+                                                wishlistIds.includes(product._id)
+                                                    ? "fill-rose-500 text-rose-500"
+                                                    : ""
+                                            }
+                                        />
+                                    </button>
 
                                     <div className="mt-4">
                                         <p className="text-[9px] font-semibold tracking-[0.2em] text-neutral-400">
@@ -503,7 +608,10 @@ const NewArrivals = () => {
 
             <LoginModal
                 open={loginOpen}
-                onClose={() => setLoginOpen(false)}
+                onClose={() => {
+                    setLoginOpen(false);
+                    setPendingWishlistId(null);
+                }}
                 onSuccess={handleLoginSuccess}
             />
         </main>

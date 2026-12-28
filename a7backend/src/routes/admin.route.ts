@@ -4,8 +4,11 @@ import { createCategory, deleteCategory, getAllCategoriesAdmin, getCategoryAdmin
 import { createProduct, deleteProduct, getAllProductsAdmin, getProductAdmin, updateProduct } from "../controllers/product.controller";
 import { uploadMedia } from "../middlewares/upload.middleware";
 import { activateOffer, createOffer, deleteOffer, getAllOffersAdmin, getOfferAdmin, updateOffer } from "../controllers/offer.controller";
+import { updateUserRole } from "../controllers/user.controller";
 
 const router = Router();
+
+router.post("/chage-user-role", verifyJWT, updateUserRole);
 
 //Category Routes
 router.post("/create-category", verifyJWT, createCategory);

@@ -17,6 +17,7 @@ import {
     FiHome,
     FiChevronRight,
     FiCommand,
+    FiUsers,
 } from "react-icons/fi";
 import { useUser } from "../../context/UserContext";
 
@@ -42,6 +43,7 @@ const navigation = [
         title: "Preferences",
         items: [
             { name: "Settings", path: "/admin/settings", icon: FiSettings },
+            { name: "User Roles", path: "/admin/users", icon: FiUsers },
         ],
     },
 ];
@@ -94,6 +96,14 @@ const quickActions = [
         icon: FiBarChart2,
         number: "06",
         label: "INSIGHTS",
+    },
+    {
+        title: "User Roles",
+        description: "Manage customer, team and administrator account permissions.",
+        path: "/admin/users",
+        icon: FiUsers,
+        number: "07",
+        label: "ACCESS CONTROL",
     },
 ];
 
@@ -315,8 +325,8 @@ export default function Admin() {
                             },
                             {
                                 label: "Configuration",
-                                value: "01",
-                                detail: "Store preferences",
+                                value: "02",
+                                detail: "Settings & access control",
                                 icon: FiSettings,
                             },
                         ].map((stat) => {
@@ -364,7 +374,7 @@ export default function Admin() {
                             </div>
 
                             <span className="text-[10px] font-medium uppercase tracking-[1px] text-gray-400">
-                                06 available destinations
+                                07 available destinations
                             </span>
                         </div>
 

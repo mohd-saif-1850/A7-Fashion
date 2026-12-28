@@ -14,13 +14,18 @@
     "android": {
       "package": "com.a7fashion.app",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/logo.png",
+        "foregroundImage": "./assets/images/logo-foreground.png",
         "backgroundColor": "#FFFFFF"
       },
       "permissions": []
     },
     "plugins": [
       "expo-sharing"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e40477dd-a5be-4122-89b8-2a4c8feed162"
+      }
+    }
   }
 }

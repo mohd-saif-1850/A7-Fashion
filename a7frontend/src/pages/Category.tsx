@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FiArrowUpRight, FiSliders, FiX } from "react-icons/fi";
+import { FiArrowUpRight, FiHeart, FiSliders, FiX } from "react-icons/fi";
 
 const API_URL = import.meta.env.VITE_PUBLIC_BACKEND?.replace(/\/+$/, "");
 
@@ -55,6 +55,9 @@ const Category = () => {
     const [filterOpen, setFilterOpen] = useState(false);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
+    const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+    const [wishlistBusy, setWishlistBusy] = useState<string | null>(null);
+    const [wishlistError, setWishlistError] = useState("");
 
     useEffect(() => {
         if (!API_URL || !slug) return;
@@ -133,6 +136,96 @@ const Category = () => {
         return () => controller.abort();
     }, [slug, page, sort, maxPrice]);
 
+    useEffect(() => {
+        if (!API_URL) return;
+
+        const controller = new AbortController();
+
+        const loadWishlist = async () => {
+            try {
+                const response = await fetch(`${API_URL}/wishlist/`, {
+                    credentials: "include",
+                    signal: controller.signal,
+                });
+
+                if (!response.ok) return;
+
+                const result = await response.json();
+                const items =
+                    result.items ||
+                    result.data?.items ||
+                    result.wishlist ||
+                    result.data?.wishlist ||
+                    [];
+
+                const ids = items
+                    .map((item: string | { productId?: string | { _id?: string }; _id?: string }) => {
+                        if (typeof item === "string") return item;
+                        if (typeof item.productId === "string") return item.productId;
+                        if (item.productId && typeof item.productId === "object") {
+                            return item.productId._id || "";
+                        }
+                        return item._id || "";
+                    })
+                    .filter(Boolean);
+
+                if (!controller.signal.aborted) setWishlistIds(ids);
+            } catch {
+                if (!controller.signal.aborted) setWishlistIds([]);
+            }
+        };
+
+        void loadWishlist();
+
+        return () => controller.abort();
+    }, []);
+
+    const toggleWishlist = async (productId: string) => {
+        if (!API_URL || wishlistBusy) return;
+
+        setWishlistBusy(productId);
+        setWishlistError("");
+
+        try {
+            const response = await fetch(`${API_URL}/wishlist/toggle`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ productId }),
+            });
+
+            if (response.status === 401) {
+                setWishlistError("Please log in to manage your wishlist.");
+                return;
+            }
+
+            const result = await response.json();
+
+            if (!response.ok || result.success === false) {
+                throw new Error(result.message || "Unable to update wishlist.");
+            }
+
+            const isWishlisted =
+                result.data?.isWishlisted ??
+                result.isWishlisted ??
+                !wishlistIds.includes(productId);
+
+            setWishlistIds((current) =>
+                isWishlisted
+                    ? current.includes(productId) ? current : [...current, productId]
+                    : current.filter((id) => id !== productId)
+            );
+
+            window.dispatchEvent(new Event("wishlist-updated"));
+        } catch (err) {
+            setWishlistError(
+                err instanceof Error ? err.message : "Unable to update wishlist."
+            );
+        } finally {
+            setWishlistBusy(null);
+        }
+    };
+
     const visibleProducts = useMemo(
         () => products.filter((product) => product.isActive !== false),
         [products]
@@ -160,7 +253,7 @@ const Category = () => {
                 </div>
             </section>
 
-            <div className="mx-auto max-w-[1440px] px-6 py-12 sm:px-12 lg:px-20">
+            <div className="mx-auto max-w-[1440px] px-6 py-10 sm:px-12 lg:px-20">
                 <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 pb-6">
                     <div>
                         <p className="text-[10px] tracking-[0.2em] text-neutral-400">
@@ -239,6 +332,17 @@ const Category = () => {
                     </div>
                 )}
 
+                {wishlistError && (
+                    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-neutral-200 bg-[#F8F7F4] px-4 py-3 text-xs">
+                        <span>{wishlistError}</span>
+                        {wishlistError.includes("log in") && (
+                            <Link to="/login" className="font-semibold underline underline-offset-4">
+                                LOG IN
+                            </Link>
+                        )}
+                    </div>
+                )}
+
                 {error ? (
                     <div className="py-24 text-center">
                         <p className="text-sm text-red-600">{error}</p>
@@ -258,51 +362,70 @@ const Category = () => {
                     </div>
                 ) : visibleProducts.length ? (
                     <div className="grid grid-cols-2 gap-x-4 gap-y-10 sm:gap-x-6 lg:grid-cols-4">
-                        {visibleProducts.map((product) => (
-                            <Link
-                                key={product._id}
-                                to={`/product/${product.slug}`}
-                                className="group min-w-0"
-                            >
-                                <div className="relative aspect-[3/4] overflow-hidden bg-[#F0EFEC]">
-                                    {imageOf(product) ? (
-                                        <img
-                                            src={imageOf(product)}
-                                            alt={product.name}
-                                            loading="lazy"
-                                            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                                        />
-                                    ) : (
-                                        <div className="flex h-full items-center justify-center text-xs tracking-widest text-neutral-400">
-                                            A7 FASHION
-                                        </div>
-                                    )}
+                        {visibleProducts.map((product) => {
+                            const isWishlisted = wishlistIds.includes(product._id);
 
-                                    <span className="absolute bottom-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-sm transition-all group-hover:opacity-100">
-                                        <FiArrowUpRight size={19} />
-                                    </span>
-                                </div>
-
-                                <div className="mt-4">
-                                    <h2 className="truncate text-xs font-medium sm:text-sm">
-                                        {product.name}
-                                    </h2>
-
-                                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                                        <span className="font-semibold">
-                                            ₹{money(product.price)}
-                                        </span>
-
-                                        {product.originalPrice &&
-                                            product.originalPrice > product.price && (
-                                                <span className="text-neutral-400 line-through">
-                                                    ₹{money(product.originalPrice)}
-                                                </span>
+                            return (
+                                <article key={product._id} className="group relative min-w-0">
+                                    <Link
+                                        to={`/product/${product.slug}`}
+                                        className="block"
+                                    >
+                                        <div className="relative aspect-[3/4] overflow-hidden bg-[#F0EFEC]">
+                                            {imageOf(product) ? (
+                                                <img
+                                                    src={imageOf(product)}
+                                                    alt={product.name}
+                                                    loading="lazy"
+                                                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                                                />
+                                            ) : (
+                                                <div className="flex h-full items-center justify-center text-xs tracking-widest text-neutral-400">
+                                                    A7 FASHION
+                                                </div>
                                             )}
-                                    </div>
-                                </div>
-                            </Link>
-                        ))}
+
+                                            <span className="absolute bottom-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-sm transition-all group-hover:opacity-100">
+                                                <FiArrowUpRight size={19} />
+                                            </span>
+                                        </div>
+
+                                        <div className="mt-4">
+                                            <h2 className="truncate text-xs font-medium sm:text-sm">
+                                                {product.name}
+                                            </h2>
+
+                                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                                                <span className="font-semibold">
+                                                    ₹{money(product.price)}
+                                                </span>
+
+                                                {product.originalPrice &&
+                                                    product.originalPrice > product.price && (
+                                                        <span className="text-neutral-400 line-through">
+                                                            ₹{money(product.originalPrice)}
+                                                        </span>
+                                                    )}
+                                            </div>
+                                        </div>
+                                    </Link>
+
+                                    <button
+                                        type="button"
+                                        aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                                        aria-pressed={isWishlisted}
+                                        disabled={wishlistBusy === product._id}
+                                        onClick={() => void toggleWishlist(product._id)}
+                                        className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-neutral-800 shadow-sm transition hover:scale-105 disabled:opacity-50"
+                                    >
+                                        <FiHeart
+                                            size={18}
+                                            className={isWishlisted ? "fill-rose-500 text-rose-500" : ""}
+                                        />
+                                    </button>
+                                </article>
+                            );
+                        })}
                     </div>
                 ) : (
                     <div className="py-28 text-center">

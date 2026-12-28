@@ -25,6 +25,8 @@ import ContactUs from "./pages/ContactUs";
 import AboutUs from "./pages/AboutUs";
 import ReturnPolicy from "./pages/ReturnPolicy";
 import TermsAndConditions from "./pages/TandC";
+import Wishlist from "./pages/Wishlist";
+import AdminUserRoles from "./pages/admin/AdminUserRoles";
 
 const MainLayout = () => {
     return (
@@ -62,6 +64,7 @@ function App() {
                     <Route path="/search" element={<SearchResults />} />
                     <Route path="/refer-and-earn" element={<ReferAndEarn />} />
                     <Route path="/new-arrivals" element={<NewArrivals />} />
+                    <Route path="/wishlist" element={<Wishlist />} />
                     <Route path="/contact" element={<ContactUs />} />
                     <Route path="/about" element={<AboutUs />} />
                     <Route path="/return-policy" element={<ReturnPolicy />} />
@@ -72,6 +75,7 @@ function App() {
                     <Route path="/admin/products" element={<Products />} />
                     <Route path="/admin/promotions" element={<Promotions />} />
                     <Route path="/admin/orders" element={<AdminOrders />} />
+                    <Route path="/admin/users" element={<AdminUserRoles />} />
                 </Route>
 
                 <Route element={<AuthLayout />}>
