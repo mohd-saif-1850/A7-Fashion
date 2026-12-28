@@ -5,6 +5,7 @@ import { createProduct, deleteProduct, getAllProductsAdmin, getProductAdmin, upd
 import { uploadMedia } from "../middlewares/upload.middleware";
 import { activateOffer, createOffer, deleteOffer, getAllOffersAdmin, getOfferAdmin, updateOffer } from "../controllers/offer.controller";
 import { updateUserRole } from "../controllers/user.controller";
+import { getSalesAnalytics } from "../controllers/analytics.controller";
 
 const router = Router();
 
@@ -31,5 +32,7 @@ router.get("/get-offer/:offerId", verifyJWT, getOfferAdmin);
 router.patch("/update-offer/:offerId", verifyJWT, updateOffer);
 router.patch("/delete-offer/:offerId", verifyJWT, deleteOffer);
 router.patch("/activate-offer/:offerId", verifyJWT, activateOffer);
+
+router.get("/analytics/sales", verifyJWT, getSalesAnalytics);
 
 export default router;

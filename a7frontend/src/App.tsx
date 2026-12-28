@@ -27,6 +27,7 @@ import ReturnPolicy from "./pages/ReturnPolicy";
 import TermsAndConditions from "./pages/TandC";
 import Wishlist from "./pages/Wishlist";
 import AdminUserRoles from "./pages/admin/AdminUserRoles";
+import Analytics from "./pages/admin/Analytics";
 
 const MainLayout = () => {
     return (
@@ -76,6 +77,7 @@ function App() {
                     <Route path="/admin/promotions" element={<Promotions />} />
                     <Route path="/admin/orders" element={<AdminOrders />} />
                     <Route path="/admin/users" element={<AdminUserRoles />} />
+                    <Route path="/admin/analytics" element={<Analytics />} />
                 </Route>
 
                 <Route element={<AuthLayout />}>
