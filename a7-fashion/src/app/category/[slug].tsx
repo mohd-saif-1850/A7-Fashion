@@ -71,6 +71,80 @@ const CategoryScreen = () => {
     const [filterOpen, setFilterOpen] = useState(false);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
+    const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+    const [wishlistBusy, setWishlistBusy] = useState<string | null>(null);
+    const [wishlistError, setWishlistError] = useState("");
+
+    const loadWishlist = useCallback(async () => {
+        try {
+            const response = await api.get("/wishlist/");
+            const result = response.data?.data ?? response.data;
+            const items =
+                result?.items ??
+                result?.wishlist ??
+                response.data?.items ??
+                response.data?.wishlist ??
+                [];
+
+            const ids = items
+                .map((item: string | { productId?: string | { _id?: string }; _id?: string }) => {
+                    if (typeof item === "string") return item;
+                    if (typeof item.productId === "string") return item.productId;
+                    if (item.productId && typeof item.productId === "object") {
+                        return item.productId._id || "";
+                    }
+                    return item._id || "";
+                })
+                .filter(Boolean);
+
+            setWishlistIds(ids);
+        } catch {
+            setWishlistIds([]);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadWishlist();
+    }, [loadWishlist]);
+
+    const toggleWishlist = async (productId: string) => {
+        if (wishlistBusy) return;
+
+        setWishlistBusy(productId);
+        setWishlistError("");
+
+        try {
+            const response = await api.post("/wishlist/toggle", { productId });
+            const result = response.data?.data ?? response.data;
+
+            if (result?.success === false) {
+                throw new Error(result.message || "Unable to update wishlist.");
+            }
+
+            const isWishlisted =
+                result?.isWishlisted ??
+                response.data?.isWishlisted ??
+                !wishlistIds.includes(productId);
+
+            setWishlistIds(current =>
+                isWishlisted
+                    ? current.includes(productId) ? current : [...current, productId]
+                    : current.filter(id => id !== productId)
+            );
+        } catch (err: any) {
+            if (err?.response?.status === 401) {
+                setWishlistError("Please log in to manage your wishlist.");
+            } else {
+                setWishlistError(
+                    err?.response?.data?.message ||
+                    err?.message ||
+                    "Unable to update wishlist."
+                );
+            }
+        } finally {
+            setWishlistBusy(null);
+        }
+    };
 
     const loadCategory = useCallback(async (signal?: AbortSignal) => {
         if (!slug) {
@@ -186,47 +260,74 @@ const CategoryScreen = () => {
 
     const renderProduct = ({ item }: { item: IProduct }) => {
         const image = imageOf(item);
+        const isWishlisted = wishlistIds.includes(item._id);
 
         return (
-            <Pressable
-                style={styles.productCard}
-                onPress={() =>
-                    router.push(`/product/${item.slug}` as never)
-                }
-            >
-                <View style={styles.productImageContainer}>
-                    {image ? (
-                        <Image
-                            source={{ uri: image }}
-                            style={styles.productImage}
-                            resizeMode="cover"
-                        />
-                    ) : (
-                        <View style={styles.imagePlaceholder}>
-                            <Text style={styles.placeholderText}>
-                                A7 FASHION
-                            </Text>
-                        </View>
-                    )}
-                </View>
+            <View style={styles.productCard}>
+                <Pressable
+                    onPress={() =>
+                        router.push(`/product/${item.slug}` as never)
+                    }
+                >
+                    <View style={styles.productImageContainer}>
+                        {image ? (
+                            <Image
+                                source={{ uri: image }}
+                                style={styles.productImage}
+                                resizeMode="cover"
+                            />
+                        ) : (
+                            <View style={styles.imagePlaceholder}>
+                                <Text style={styles.placeholderText}>
+                                    A7 FASHION
+                                </Text>
+                            </View>
+                        )}
+                    </View>
 
-                <Text numberOfLines={1} style={styles.productName}>
-                    {item.name}
-                </Text>
-
-                <View style={styles.priceRow}>
-                    <Text style={styles.productPrice}>
-                        ₹{money(item.price)}
+                    <Text numberOfLines={1} style={styles.productName}>
+                        {item.name}
                     </Text>
 
-                    {!!item.originalPrice &&
-                        item.originalPrice > item.price && (
-                            <Text style={styles.originalPrice}>
-                                ₹{money(item.originalPrice)}
-                            </Text>
-                        )}
-                </View>
-            </Pressable>
+                    <View style={styles.priceRow}>
+                        <Text style={styles.productPrice}>
+                            ₹{money(item.price)}
+                        </Text>
+
+                        {!!item.originalPrice &&
+                            item.originalPrice > item.price && (
+                                <Text style={styles.originalPrice}>
+                                    ₹{money(item.originalPrice)}
+                                </Text>
+                            )}
+                    </View>
+                </Pressable>
+
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                    accessibilityState={{ selected: isWishlisted, disabled: wishlistBusy === item._id }}
+                    disabled={wishlistBusy === item._id}
+                    onPress={() => toggleWishlist(item._id)}
+                    style={[
+                        styles.wishlistButton,
+                        isWishlisted && styles.wishlistButtonActive,
+                        wishlistBusy === item._id && styles.wishlistButtonBusy
+                    ]}
+                    hitSlop={8}
+                >
+                    {wishlistBusy === item._id ? (
+                        <ActivityIndicator size="small" color={isWishlisted ? "#E54868" : "#292824"} />
+                    ) : (
+                        <Text style={[
+                            styles.wishlistIcon,
+                            isWishlisted && styles.wishlistIconActive
+                        ]}>
+                            {isWishlisted ? "♥" : "♡"}
+                        </Text>
+                    )}
+                </Pressable>
+            </View>
         );
     };
 
@@ -366,6 +467,19 @@ const CategoryScreen = () => {
                                         </Text>
                                     </Pressable>
                                 </View>
+                            </View>
+                        )}
+
+                        {!!wishlistError && (
+                            <View style={styles.wishlistMessage}>
+                                <Text style={styles.wishlistMessageText}>
+                                    {wishlistError}
+                                </Text>
+                                {wishlistError.includes("log in") && (
+                                    <Pressable onPress={() => router.push("/login" as never)}>
+                                        <Text style={styles.wishlistLoginText}>LOG IN</Text>
+                                    </Pressable>
+                                )}
                             </View>
                         )}
 
@@ -622,7 +736,69 @@ const styles = StyleSheet.create({
     },
     productCard: {
         flex: 1,
-        minWidth: 0
+        minWidth: 0,
+        position: "relative"
+    },
+    wishlistButton: {
+        position: "absolute",
+        top: 11,
+        right: 11,
+        width: 42,
+        height: 42,
+        borderRadius: 21,
+        backgroundColor: "rgba(255,255,255,0.97)",
+        borderWidth: 1,
+        borderColor: "rgba(23,23,23,0.07)",
+        alignItems: "center",
+        justifyContent: "center",
+        shadowColor: "#000000",
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.13,
+        shadowRadius: 7,
+        elevation: 4
+    },
+    wishlistButtonActive: {
+        backgroundColor: "#FFF0F3",
+        borderColor: "#F8D5DD"
+    },
+    wishlistButtonBusy: {
+        opacity: 0.8
+    },
+    wishlistIcon: {
+        color: "#292824",
+        fontSize: 25,
+        lineHeight: 29,
+        fontWeight: "400",
+        textAlign: "center",
+        includeFontPadding: false
+    },
+    wishlistIconActive: {
+        color: "#E54868",
+        fontSize: 23
+    },
+    wishlistMessage: {
+        marginHorizontal: 20,
+        marginBottom: 16,
+        paddingHorizontal: 13,
+        paddingVertical: 12,
+        borderWidth: 1,
+        borderColor: "#EAE8E2",
+        backgroundColor: "#F8F7F4",
+        flexDirection: "row",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: 10
+    },
+    wishlistMessageText: {
+        flex: 1,
+        color: "#55534D",
+        fontSize: 10
+    },
+    wishlistLoginText: {
+        color: "#171717",
+        fontSize: 10,
+        fontWeight: "700",
+        textDecorationLine: "underline"
     },
     productImageContainer: {
         width: "100%",

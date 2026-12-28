@@ -136,6 +136,9 @@ export default function Shop() {
         useState<IPendingCartAction | null>(null);
 
     const [pendingRetrying, setPendingRetrying] = useState(false);
+    const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+    const [wishlistBusyId, setWishlistBusyId] = useState<string | null>(null);
+    const [wishlistMessage, setWishlistMessage] = useState("");
 
     useEffect(() => {
         const controller = new AbortController();
@@ -190,6 +193,109 @@ export default function Shop() {
 
         return () => controller.abort();
     }, [retryKey]);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadWishlist = async () => {
+            if (!isAuthenticated || !accessToken) {
+                setWishlistIds([]);
+                return;
+            }
+
+            try {
+                const response = await api.get("/wishlist/", {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+
+                const result = response.data?.data ?? response.data;
+                const items =
+                    result?.items ??
+                    result?.wishlist ??
+                    response.data?.items ??
+                    response.data?.wishlist ??
+                    [];
+
+                const ids = items
+                    .map((item: string | { productId?: string | { _id?: string }; _id?: string }) => {
+                        if (typeof item === "string") return item;
+                        if (typeof item.productId === "string") return item.productId;
+                        if (item.productId && typeof item.productId === "object") {
+                            return item.productId._id || "";
+                        }
+                        return item._id || "";
+                    })
+                    .filter(Boolean);
+
+                if (!cancelled) setWishlistIds(ids);
+            } catch {
+                if (!cancelled) setWishlistIds([]);
+            }
+        };
+
+        void loadWishlist();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [isAuthenticated, accessToken]);
+
+    const toggleWishlist = async (productId: string) => {
+        if (wishlistBusyId) return;
+
+        if (!isAuthenticated || !accessToken) {
+            setWishlistMessage("Please log in to manage your wishlist.");
+            router.push("/login" as never);
+            return;
+        }
+
+        setWishlistBusyId(productId);
+        setWishlistMessage("");
+
+        try {
+            const response = await api.post(
+                "/wishlist/toggle",
+                { productId },
+                { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+
+            const result = response.data?.data ?? response.data;
+
+            if (result?.success === false || response.data?.success === false) {
+                throw new Error(
+                    result?.message || response.data?.message || "Unable to update wishlist."
+                );
+            }
+
+            const isWishlisted =
+                result?.isWishlisted ??
+                response.data?.isWishlisted ??
+                !wishlistIds.includes(productId);
+
+            setWishlistIds(current =>
+                isWishlisted
+                    ? current.includes(productId)
+                        ? current
+                        : [...current, productId]
+                    : current.filter(id => id !== productId)
+            );
+        } catch (err) {
+            const status = (err as any)?.response?.status;
+
+            if (status === 401) {
+                setWishlistMessage("Please log in to manage your wishlist.");
+                router.push("/login" as never);
+            } else {
+                setWishlistMessage(
+                    (err as any)?.response?.data?.message ||
+                    (err as any)?.message ||
+                    "Unable to update wishlist."
+                );
+            }
+        } finally {
+            setWishlistBusyId(null);
+        }
+    };
 
     const filteredProducts = useMemo(() => {
         let result = [...products];
@@ -443,6 +549,38 @@ export default function Shop() {
                                 </Text>
                             </View>
                         )}
+
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                                wishlistIds.includes(item._id)
+                                    ? "Remove from wishlist"
+                                    : "Add to wishlist"
+                            }
+                            accessibilityState={{
+                                selected: wishlistIds.includes(item._id),
+                                disabled: wishlistBusyId === item._id
+                            }}
+                            disabled={wishlistBusyId === item._id}
+                            onPress={() => void toggleWishlist(item._id)}
+                            style={[
+                                styles.wishlistButton,
+                                wishlistIds.includes(item._id) && styles.wishlistButtonActive
+                            ]}
+                        >
+                            {wishlistBusyId === item._id ? (
+                                <ActivityIndicator
+                                    size="small"
+                                    color={wishlistIds.includes(item._id) ? "#E11D48" : "#262626"}
+                                />
+                            ) : (
+                                <Ionicons
+                                    name={wishlistIds.includes(item._id) ? "heart" : "heart-outline"}
+                                    size={20}
+                                    color={wishlistIds.includes(item._id) ? "#E11D48" : "#262626"}
+                                />
+                            )}
+                        </Pressable>
 
                         <View style={styles.imageArrow}>
                             <Ionicons
@@ -706,6 +844,10 @@ export default function Shop() {
                     </Text>
                 </TouchableOpacity>
             </View>
+
+            {!!wishlistMessage && (
+                <Text style={styles.wishlistMessage}>{wishlistMessage}</Text>
+            )}
 
             <View style={styles.resultBar}>
                 <Text style={styles.resultText}>
@@ -1021,6 +1163,34 @@ const styles = StyleSheet.create({
         fontSize: 8,
         fontWeight: "700",
         letterSpacing: 1
+    },
+    wishlistButton: {
+        position: "absolute",
+        top: 9,
+        right: 9,
+        width: 40,
+        height: 40,
+        borderRadius: 22,
+        backgroundColor: "rgba(255,255,255,0.97)",
+        borderWidth: 1,
+        borderColor: "rgba(23,23,23,0.07)",
+        alignItems: "center",
+        justifyContent: "center",
+        elevation: 4,
+        shadowColor: "#000000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.14,
+        shadowRadius: 5
+    },
+    wishlistButtonActive: {
+        backgroundColor: "#FFF1F2",
+        borderColor: "#FECDD3"
+    },
+    wishlistMessage: {
+        color: "#DC2626",
+        fontSize: 10,
+        paddingHorizontal: 18,
+        paddingBottom: 10
     },
     imageArrow: {
         position: "absolute",

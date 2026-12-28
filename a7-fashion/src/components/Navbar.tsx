@@ -65,7 +65,7 @@
     },
     {
       name: "Wishlist",
-      path: "/(tabs)/wishlist",
+      path: "/wishlist",
       icon: "heart-outline",
       protected: true,
     },
@@ -209,16 +209,18 @@
     const handleLogout = async () => {
       if (logoutLoading) return;
 
+      setLogoutLoading(true);
+
       try {
-        setLogoutLoading(true);
         await logout();
-        setMenuVisible(false);
-        setCartCount(0);
-        router.replace("/(tabs)" as never);
       } catch (error) {
-        console.error("Logout failed:", error);
+        console.error("Server logout failed:", error);
       } finally {
+        setMenuVisible(false);
+        setSearchVisible(false);
+        setCartCount(0);
         setLogoutLoading(false);
+        router.replace("/" as never);
       }
     };
 
