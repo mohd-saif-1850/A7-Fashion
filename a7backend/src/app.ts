@@ -57,6 +57,7 @@ import productRoutes from "./routes/product.route"
 import customerOfferRoutes from "./routes/customer-offer.route"
 import orderRoutes from "./routes/order.routes"
 import wishlistRoutes from "./routes/wishlist.route"
+import reviewRoutes from "./routes/review.route"
 
 app.use("/api/v1", globalLimiter);
 
@@ -68,6 +69,7 @@ app.use("/api/v1/products",productRoutes);
 app.use("/api/v1/offers", customerOfferRoutes);
 app.use("/api/v1/orders", orderRoutes);
 app.use("/api/v1/wishlist", wishlistRoutes);
+app.use("/api/v1/reviews", reviewRoutes);
 
 import errorHandler from "./utils/errorHandler";
 app.use(errorHandler);

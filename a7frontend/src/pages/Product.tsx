@@ -15,6 +15,7 @@ import {
     FiTruck
 } from "react-icons/fi";
 import LoginModal from "../components/LoginModal";
+import ReviewSection from "../components/ReviewSection";
 
 const API_URL = import.meta.env.VITE_PUBLIC_BACKEND?.replace(/\/+$/, "");
 
@@ -487,6 +488,7 @@ const Product = () => {
 
         window.dispatchEvent(new Event("cart-updated"));
         window.dispatchEvent(new Event("wishlist-updated"));
+        window.dispatchEvent(new Event("review-auth-updated"));
     };
 
     const changeQuantity = (amount: number) => {
@@ -992,6 +994,12 @@ const Product = () => {
                         </div>
                     </section>
                 </div>
+
+                <ReviewSection
+                    productId={product._id}
+                    apiUrl={API_URL || ""}
+                    onLoginRequired={() => setLoginOpen(true)}
+                />
 
                 {relatedProducts.length > 0 && (
                     <section className="mt-24 border-t border-neutral-200 pt-12">
